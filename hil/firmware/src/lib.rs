@@ -16,7 +16,7 @@ use conf::{CAN_RX_BUF_DEPTH, CAN_TX_BUF_DEPTH};
 use cortex_m_semihosting::debug;
 use defmt_rtt as _;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use korri_n2k::protocol::management::{
     address_claiming::AddressClaimStrategy,
     address_manager::AddressManager,
@@ -26,6 +26,7 @@ use korri_n2k::protocol::management::{
     },
     iso_name::IsoName,
 };
+use korri_n2k::protocol::transport::fast_packet::assembler::{FastPacketAssembler, ProcessResult};
 use ports::{Stm32CanBus, Stm32Timer};
 
 /// Source address claimed by the device under test. 80 and 81 belong to the example
@@ -42,6 +43,8 @@ pub const MESSAGE_COUNT: u8 = 5;
 const COMMAND_CAPACITY: usize = 4;
 const FRAME_CAPACITY: usize = 32;
 const CLAIM_TIMEOUT: Duration = Duration::from_secs(5);
+/// From the claim to the last message of an `rx_` scenario.
+const RX_DEADLINE: Duration = Duration::from_secs(20);
 
 pub type Runner = AddressRunner<
     'static,
@@ -88,6 +91,61 @@ pub const TX_HOURS_BASE: u32 = 1_000;
 /// Payload the host injects as message `index` (`rx_fast_packet`).
 pub fn injected_payload(index: u8) -> [u8; PAYLOAD_LEN] {
     core::array::from_fn(|k| (index as usize * 37 + k * 11 + 1) as u8)
+}
+
+/// `rx_fast_packet_edge`: the host injects four messages (`injected_payload` 0 to 3) and
+/// only these two reach the application. The others are cut short and must vanish.
+/// Keep in step with `injections` in `../host/src/scenario.rs`.
+pub const EDGE_DELIVERED: [u8; 2] = [0, 3];
+
+/// Reassembles the frames of `INJECTOR_ADDRESS` with the library and ends the session:
+/// exit 0 when the messages it delivers are `injected_payload(i)` for each `i` of
+/// `expected`, in this order, before `RX_DEADLINE`; 1 on any other message or at the
+/// deadline. A message that must be dropped but is delivered breaks the order.
+pub async fn receive_expected(
+    mut frames: AddressFrames<'static, FRAME_CAPACITY>,
+    expected: &[u8],
+) -> ! {
+    let deadline = Instant::now() + RX_DEADLINE;
+    let mut assembler = FastPacketAssembler::new();
+    let mut received = 0usize;
+
+    loop {
+        let Ok(frame) = with_deadline(deadline, frames.recv()).await else {
+            defmt::error!(
+                "deadline: {=usize} of {=usize} messages",
+                received,
+                expected.len()
+            );
+            exit(false);
+        };
+        // Other nodes of the bench talk too: only the injector counts.
+        if frame.id.source_address() != INJECTOR_ADDRESS || frame.id.pgn() != PGN {
+            continue;
+        }
+
+        // Exactly the bytes the frame carries: the assembler checks the DLC.
+        let now_ms = Instant::now().as_millis();
+        if let ProcessResult::MessageComplete(message) =
+            assembler.process_frame(now_ms, frame.id, &frame.data[..frame.len])
+        {
+            if message.len != PAYLOAD_LEN
+                || message.payload[..PAYLOAD_LEN] != injected_payload(expected[received])
+            {
+                defmt::error!(
+                    "message {=usize} corrupt or unexpected, length {=usize}",
+                    received,
+                    message.len
+                );
+                exit(false);
+            }
+            received += 1;
+            defmt::info!("message {=usize} intact", received);
+            if received == expected.len() {
+                exit(true);
+            }
+        }
+    }
 }
 
 /// Bring up the board, build the stack and return the pieces. The claim only starts

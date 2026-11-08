@@ -24,7 +24,50 @@ pub fn injected_payload(index: u8) -> Vec<u8> {
         .collect()
 }
 
-pub const SCENARIOS: [&str; 2] = ["tx_fast_packet", "rx_fast_packet"];
+pub const SCENARIOS: [&str; 3] = ["tx_fast_packet", "rx_fast_packet", "rx_fast_packet_edge"];
+
+/// One message the host injects: the shape of its frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Every frame has DLC 8, padded with `FF`.
+    Padded,
+    /// The last frame holds exactly its bytes (DLC below 8).
+    ShortLastExact,
+    /// The first frame stops after its two header bytes. Must not be delivered.
+    TruncatedFirst,
+    /// The last frame is one byte short. Must not be delivered.
+    ShortLastTruncated,
+}
+
+/// The messages injected for `name`, in order, as (index of `injected_payload`, shape).
+/// The firmware expects the ones it must deliver: `EDGE_DELIVERED` in
+/// `../firmware/src/lib.rs`.
+pub fn injections(name: &str) -> Vec<(u8, Shape)> {
+    match name {
+        "rx_fast_packet_edge" => vec![
+            (0, Shape::ShortLastExact),
+            (1, Shape::TruncatedFirst),
+            (2, Shape::ShortLastTruncated),
+            (3, Shape::Padded),
+        ],
+        _ => (0..MESSAGE_COUNT as u8)
+            .map(|i| (i, Shape::Padded))
+            .collect(),
+    }
+}
+
+/// The frames of one injected message.
+fn frames_of(shape: Shape, id: u32, index: u8) -> Vec<Frame> {
+    let payload = injected_payload(index);
+    match shape {
+        Shape::Padded => oracle::fast_packet_frames(id, index % 8, &payload),
+        Shape::ShortLastExact => oracle::fast_packet_frames_unpadded(id, index % 8, &payload),
+        Shape::TruncatedFirst => {
+            oracle::fast_packet_frames_truncated_first(id, index % 8, &payload)
+        }
+        Shape::ShortLastTruncated => oracle::fast_packet_frames_short_last(id, index % 8, &payload),
+    }
+}
 
 pub struct Verdict {
     pub firmware: Result<(), String>,
@@ -43,8 +86,8 @@ pub fn run(name: &str, elf: &Path, env: &Env) -> Result<Verdict, String> {
     let capture = bus::Capture::start(&env.can)?;
     let mut firmware = spawn_firmware(elf, env, &log_path)?;
 
-    let injection = if name == "rx_fast_packet" {
-        inject_when_ready(&capture, &mut firmware, env)
+    let injection = if name.starts_with("rx_fast_packet") {
+        inject_when_ready(name, &capture, &mut firmware, env)
     } else {
         Ok(())
     };
@@ -115,6 +158,7 @@ fn wait_firmware(child: &mut Child) -> Option<i32> {
 
 /// Waits for the DUT to claim its address on the bus, then injects the messages.
 fn inject_when_ready(
+    name: &str,
     capture: &bus::Capture,
     firmware: &mut Child,
     env: &Env,
@@ -137,8 +181,8 @@ fn inject_when_ready(
 
     let socket = bus::Injector::open(&env.can)?;
     let id = (2u32 << 26) | (PGN << 8) | INJECTOR_ADDRESS as u32;
-    for index in 0..MESSAGE_COUNT as u8 {
-        for frame in oracle::fast_packet_frames(id, index % 8, &injected_payload(index)) {
+    for (index, shape) in injections(name) {
+        for frame in frames_of(shape, id, index) {
             socket.send(&frame)?;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -156,5 +200,35 @@ mod tests {
         // Same literals as the firmware pattern: index 1, bytes 0 and 1.
         assert_eq!(&injected_payload(1)[..3], &[38, 49, 60]);
         assert_eq!(injected_payload(0).len(), PAYLOAD_LEN);
+    }
+
+    #[test]
+    fn rx_scenarios_inject_what_the_firmware_expects() {
+        let nominal = injections("rx_fast_packet");
+        assert_eq!(nominal.len(), MESSAGE_COUNT);
+        assert!(nominal.iter().all(|&(_, shape)| shape == Shape::Padded));
+
+        // Indices 0 and 3 are delivered, 1 and 2 are not: `EDGE_DELIVERED` = [0, 3].
+        let edge = injections("rx_fast_packet_edge");
+        let indices: Vec<u8> = edge.iter().map(|&(i, _)| i).collect();
+        assert_eq!(indices, [0, 1, 2, 3]);
+        // A distinct sequence counter each: no message restarts another.
+        assert!(indices.iter().all(|&i| i < 8));
+    }
+
+    #[test]
+    fn edge_frames_have_the_dlc_they_announce() {
+        let id = (2u32 << 26) | (PGN << 8) | INJECTOR_ADDRESS as u32;
+        let dlc = |shape, index| -> Vec<usize> {
+            frames_of(shape, id, index)
+                .iter()
+                .map(|f| f.data.len())
+                .collect()
+        };
+        // 26 bytes: 6 + 7 + 7 + 6.
+        assert_eq!(dlc(Shape::ShortLastExact, 0), [8, 8, 8, 7]);
+        assert_eq!(dlc(Shape::TruncatedFirst, 1), [2, 8, 8, 8]);
+        assert_eq!(dlc(Shape::ShortLastTruncated, 2), [8, 8, 8, 6]);
+        assert_eq!(dlc(Shape::Padded, 3), [8, 8, 8, 8]);
     }
 }

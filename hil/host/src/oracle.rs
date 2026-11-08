@@ -130,6 +130,38 @@ pub fn fast_packet_frames(id: u32, sequence: u8, payload: &[u8]) -> Vec<Frame> {
     frames
 }
 
+/// Like `fast_packet_frames`, but the last frame carries only the bytes it needs (DLC
+/// below 8 unless the payload fills it), as some senders emit it.
+pub fn fast_packet_frames_unpadded(id: u32, sequence: u8, payload: &[u8]) -> Vec<Frame> {
+    let mut frames = fast_packet_frames(id, sequence, payload);
+    if let Some(last) = frames.last_mut() {
+        let used = match payload.len() {
+            n if n <= 6 => 2 + n,
+            n => 1 + (n - 7) % 7 + 1, // the index byte, then 1 to 7 bytes
+        };
+        last.data.truncate(used);
+    }
+    frames
+}
+
+/// The frames of `payload` with the first one cut after its two header bytes: it
+/// announces a size it does not carry. A receiver must deliver nothing.
+pub fn fast_packet_frames_truncated_first(id: u32, sequence: u8, payload: &[u8]) -> Vec<Frame> {
+    let mut frames = fast_packet_frames(id, sequence, payload);
+    frames[0].data.truncate(2);
+    frames
+}
+
+/// The frames of `payload` with the last one one byte short of what it must hold. A
+/// receiver must deliver nothing. The payload needs at least two frames.
+pub fn fast_packet_frames_short_last(id: u32, sequence: u8, payload: &[u8]) -> Vec<Frame> {
+    let mut frames = fast_packet_frames_unpadded(id, sequence, payload);
+    assert!(frames.len() >= 2);
+    let last = frames.last_mut().expect("a last frame");
+    last.data.pop();
+    frames
+}
+
 /// What `tx_fast_packet` must put on the bus: a claim (60928, 8 bytes) of `source`, then
 /// `expected` messages of 127489 matching the firmware's 26-byte pattern, whose engine
 /// hours (offset 11, u32 LE) are `hours_base`, `hours_base + 1`, … and sequence advances by one.
@@ -202,6 +234,13 @@ mod tests {
 
     // 127489 = 0x1F201, priority 2, source 90.
     const ID: u32 = (2 << 26) | (0x1F201 << 8) | 90;
+
+    fn frame_of(id: u32, data: &[u8]) -> Frame {
+        Frame {
+            id,
+            data: data.to_vec(),
+        }
+    }
 
     fn frame(id: u32, data: [u8; 8]) -> Frame {
         Frame {
@@ -278,6 +317,56 @@ mod tests {
         assert!(reassemble(&capture, 90, 127_489)
             .unwrap_err()
             .contains("index"));
+    }
+
+    #[test]
+    fn unpadded_last_frame_holds_exactly_its_bytes() {
+        // 26 bytes: 6 + 7 + 7 + 6, so the last frame is its index and six bytes.
+        let payload: Vec<u8> = (0u8..26).collect();
+        let frames = fast_packet_frames_unpadded(ID, 2, &payload);
+        assert_eq!(frames.len(), 4);
+        assert_eq!(frames[..3], valid_capture()[..3]);
+        assert_eq!(
+            frames[3],
+            frame_of(ID, &[0x43, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19])
+        );
+        // 27 bytes end on a full frame: nothing to cut.
+        let payload: Vec<u8> = (0u8..27).collect();
+        assert_eq!(
+            fast_packet_frames_unpadded(ID, 0, &payload)
+                .last()
+                .unwrap()
+                .data
+                .len(),
+            8
+        );
+        // 8 bytes: first frame of 6, then 2 bytes and the index.
+        let payload: Vec<u8> = (0u8..8).collect();
+        assert_eq!(
+            fast_packet_frames_unpadded(ID, 0, &payload)
+                .last()
+                .unwrap()
+                .data,
+            [0x01, 6, 7]
+        );
+    }
+
+    #[test]
+    fn truncated_first_frame_keeps_only_its_header() {
+        let payload: Vec<u8> = (0u8..26).collect();
+        let frames = fast_packet_frames_truncated_first(ID, 2, &payload);
+        assert_eq!(frames[0], frame_of(ID, &[0x40, 0x1A]));
+        assert_eq!(frames[1..], valid_capture()[1..]);
+    }
+
+    #[test]
+    fn short_last_frame_is_one_byte_short() {
+        let payload: Vec<u8> = (0u8..26).collect();
+        let frames = fast_packet_frames_short_last(ID, 2, &payload);
+        assert_eq!(
+            frames[3],
+            frame_of(ID, &[0x43, 0x14, 0x15, 0x16, 0x17, 0x18])
+        );
     }
 
     #[test]

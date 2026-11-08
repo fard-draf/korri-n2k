@@ -1,7 +1,8 @@
 # Hardware-in-the-loop bench
 
 A local bench, not run by GitHub CI: two STM32G431 boards, each connected to its own debug
-probe, share the host's `can0` bus. Both boards have passed the TX and RX scenarios.
+probe, share the host's `can0` bus. Both boards have passed the `tx_fast_packet` and `rx_fast_packet` scenarios;
+`rx_fast_packet_edge` is built and unit-tested offline but has not run on the bench yet.
 Each `just hil` invocation selects one board as the device under test (DUT), flashes it and
 checks the result twice: the firmware's own verdict and an oracle on the frames captured on
 `can0`. The two boards are tested in separate runs, not as a simultaneous transmitter/receiver pair.
@@ -39,7 +40,7 @@ checks the result twice: the firmware's own verdict and an oracle on the frames 
 ```sh
 export KORRI_HIL_PROBE=<VID:PID:SERIAL>
 export DEFMT_LOG=info        # include informative firmware RTT logs
-just hil                    # both scenarios
+just hil                    # every scenario
 just hil tx_fast_packet     # one scenario
 just check                  # `just ci`, then `just hil`, before a PR
 ```
@@ -70,6 +71,7 @@ semihosting exit (0 pass, 1 fail).
 |---|---|---|
 | `tx_fast_packet` | Sends five Engine Parameters, Dynamic (127489, 26 bytes, Fast Packet) every 100 ms. | Reassembles the frames of address 90 byte by byte, independently of the library: DLC 8, `FF` padding, frame indices, sequence counter (+1 per message), announced length, all 26 payload bytes (zero defaults except the reserved `FF` byte and engine hours 1000…1004), plus the address claim before the first emission. |
 | `rx_fast_packet` | Reassembles with the library the five messages the host injects. Exit 0 if all arrive intact and in order within 20 s. | The DUT's claim is seen, then the host injects five 127489 messages from address 91 (never claimed) once the DUT is ready. |
+| `rx_fast_packet_edge` | Reassembles four injected messages and exits 0 only if exactly the first and the last reach the application, intact and in order, within 20 s. | Same claim check, then four 127489 messages from address 91: (0) the last frame holds exactly its bytes (DLC 7, not padded) and is delivered; (1) the first frame is cut after its two header bytes and nothing is delivered; (2) the last frame is one byte short and nothing is delivered; (3) a padded message is delivered. A dropped message that is delivered anyway makes the next one a mismatch. |
 
 The oracle filters other traffic by source address. Before the HIL tests, the two boards ran
 continuous publishers at addresses 80 and 81; flashing the test firmware replaces those images.
