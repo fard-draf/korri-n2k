@@ -402,6 +402,7 @@ fn test_assembler_max_sessions() {
 /// corruption or panics. This matters for long-lived embedded systems.
 fn test_stress_100_pgns() {
     let mut assembler = FastPacketAssembler::new();
+    let mut delivered = 0;
 
     for i in 0..100 {
         let source = (i % 4) as u8; // Rotate across four sources
@@ -435,11 +436,13 @@ fn test_stress_100_pgns() {
                     .expect("Deserialization succeeded");
 
                 assert_eq!(decoded.user_id, ais.user_id);
+                delivered += 1;
             }
         }
     }
 
-    // Reaching this point without panic means the stability test passed
+    // One delivery per message: an assembler that ignores everything must not pass.
+    assert_eq!(delivered, 100);
 }
 
 #[test]
