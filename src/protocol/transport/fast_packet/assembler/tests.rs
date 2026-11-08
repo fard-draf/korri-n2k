@@ -16,6 +16,11 @@ impl PartialEq for ProcessResult {
 }
 impl Eq for ProcessResult {}
 
+/// Priority 6 identifier of `pgn` sent by `source`. The PGNs of these tests are PDU2: no destination.
+fn can_id(pgn: u32, source: u8) -> CanId {
+    CanId((6 << 26) | (pgn << 8) | source as u32)
+}
+
 #[test]
 /// Rebuild a complete message from three valid fragments.
 fn test_full_fast_packet_reassembly() {
@@ -27,18 +32,18 @@ fn test_full_fast_packet_reassembly() {
     // Total length = 15 bytes
     // Data: 6 bytes
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source_address, &frame0);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame0);
     assert_eq!(result, ProcessResult::FragmentConsumed);
 
     // --- Frame 2 (continuation) ---
     // Data: 7 bytes
     let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 11, 12, 13];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source_address, &frame1);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame1);
     assert_eq!(result, ProcessResult::FragmentConsumed);
     // --- Frame 3 (final) ---
     // Data: 2 bytes (remaining bytes are padding)
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source_address, &frame2);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame2);
 
     // --- Verification ---
     let mut expected_payload_array = [0; MAX_FAST_PACKET_PAYLOAD];
@@ -62,10 +67,10 @@ fn test_out_of_sequence_packet() {
     let pgn = 129540;
 
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(fake_timer_ms, pgn, source_address, &frame0);
+    assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame0);
     // Send frame index 2 while skipping frame index 1
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source_address, &frame2);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame2);
     // The assembler must drop the frame and abandon the message
     assert_eq!(result, ProcessResult::Ignored);
     // Ensure the session was released
@@ -83,13 +88,13 @@ fn test_multiple_concurrent_sessions() {
     // Start message A
     let frame_a0: [u8; 8] = [0, 10, 1, 2, 3, 4, 5, 6];
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source_a, &frame_a0),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source_a), &frame_a0),
         ProcessResult::FragmentConsumed
     );
     // Start message B
     let frame_b0: [u8; 8] = [0, 9, 100, 101, 102, 103, 104, 105];
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source_b, &frame_b0),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source_b), &frame_b0),
         ProcessResult::FragmentConsumed
     );
     // Finish message A
@@ -101,7 +106,7 @@ fn test_multiple_concurrent_sessions() {
         len: 10,
     };
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source_a, &frame_a1),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source_a), &frame_a1),
         ProcessResult::MessageComplete(expected_a)
     );
     // Finish message B
@@ -113,7 +118,7 @@ fn test_multiple_concurrent_sessions() {
         len: 9,
     };
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source_b, &frame_b1),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source_b), &frame_b1),
         ProcessResult::MessageComplete(expected_b)
     );
 }
@@ -130,14 +135,14 @@ fn test_interleaved_sequences_same_source() {
     // Message A: sequence 1 (upper bits = 0b001)
     let frame_a0: [u8; 8] = [0b001_00000, 10, 1, 2, 3, 4, 5, 6];
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source, &frame_a0),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_a0),
         ProcessResult::FragmentConsumed
     );
 
     // Message B: sequence 2 (upper bits = 0b010)
     let frame_b0: [u8; 8] = [0b010_00000, 9, 21, 22, 23, 24, 25, 26];
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source, &frame_b0),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_b0),
         ProcessResult::FragmentConsumed
     );
 
@@ -150,7 +155,7 @@ fn test_interleaved_sequences_same_source() {
         len: 9,
     };
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source, &frame_b1),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_b1),
         ProcessResult::MessageComplete(expected_b)
     );
 
@@ -163,7 +168,7 @@ fn test_interleaved_sequences_same_source() {
         len: 10,
     };
     assert_eq!(
-        assembler.process_frame(fake_timer_ms, pgn, source, &frame_a1),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_a1),
         ProcessResult::MessageComplete(expected_a)
     );
 }
@@ -183,7 +188,7 @@ fn test_reassembly_unaffected_by_uptime() {
 
         let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
         assert_eq!(
-            assembler.process_frame(now_ms, pgn, source, &frame0),
+            assembler.process_frame(now_ms, can_id(pgn, source), &frame0),
             ProcessResult::FragmentConsumed,
             "first frame refused at now_ms={now_ms}"
         );
@@ -193,7 +198,7 @@ fn test_reassembly_unaffected_by_uptime() {
         payload[..10].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
         assert_eq!(
-            assembler.process_frame(now_ms, pgn, source, &frame1),
+            assembler.process_frame(now_ms, can_id(pgn, source), &frame1),
             ProcessResult::MessageComplete(CompletedMessage { payload, len: 10 }),
             "message not reassembled at now_ms={now_ms}"
         );
@@ -210,11 +215,11 @@ fn test_session_expires_after_timeout() {
     let start = 1_000;
 
     let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(start, pgn, source, &frame0);
+    assembler.process_frame(start, can_id(pgn, source), &frame0);
 
     let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF];
     assert_eq!(
-        assembler.process_frame(start + SESSION_TIMEOUT_MS + 1, pgn, source, &frame1),
+        assembler.process_frame(start + SESSION_TIMEOUT_MS + 1, can_id(pgn, source), &frame1),
         ProcessResult::Ignored
     );
 }
@@ -228,11 +233,11 @@ fn test_session_survives_up_to_timeout() {
     let start = 1_000;
 
     let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(start, pgn, source, &frame0);
+    assembler.process_frame(start, can_id(pgn, source), &frame0);
 
     let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF];
     assert!(matches!(
-        assembler.process_frame(start + SESSION_TIMEOUT_MS, pgn, source, &frame1),
+        assembler.process_frame(start + SESSION_TIMEOUT_MS, can_id(pgn, source), &frame1),
         ProcessResult::MessageComplete(_)
     ));
 }
@@ -248,11 +253,11 @@ fn test_timeout_is_refreshed_by_each_fragment() {
     let step = SESSION_TIMEOUT_MS - 100;
 
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(0, pgn, source, &frame0);
+    assembler.process_frame(0, can_id(pgn, source), &frame0);
 
     let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 11, 12, 13];
     assert_eq!(
-        assembler.process_frame(step, pgn, source, &frame1),
+        assembler.process_frame(step, can_id(pgn, source), &frame1),
         ProcessResult::FragmentConsumed
     );
 
@@ -260,7 +265,7 @@ fn test_timeout_is_refreshed_by_each_fragment() {
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     assert!(2 * step > SESSION_TIMEOUT_MS);
     assert!(matches!(
-        assembler.process_frame(2 * step, pgn, source, &frame2),
+        assembler.process_frame(2 * step, can_id(pgn, source), &frame2),
         ProcessResult::MessageComplete(_)
     ));
 }
@@ -275,14 +280,14 @@ fn test_expired_session_slot_is_reused_and_counted() {
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
 
     for source in 0..DEFAULT_SESSIONS as u8 {
-        assembler.process_frame(0, pgn, source, &frame0);
+        assembler.process_frame(0, can_id(pgn, source), &frame0);
     }
     assert_eq!(assembler.expired_sessions(), 0);
 
     // Every session is now stale; a new sender must still be served.
     let latecomer = DEFAULT_SESSIONS as u8 + 10;
     assert_eq!(
-        assembler.process_frame(SESSION_TIMEOUT_MS + 1, pgn, latecomer, &frame0),
+        assembler.process_frame(SESSION_TIMEOUT_MS + 1, can_id(pgn, latecomer), &frame0),
         ProcessResult::FragmentConsumed
     );
     assert_eq!(
@@ -302,12 +307,12 @@ fn test_pool_exhaustion_preserves_active_sessions() {
     let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
 
     for source in 0..DEFAULT_SESSIONS as u8 {
-        assembler.process_frame(now, pgn, source, &frame0);
+        assembler.process_frame(now, can_id(pgn, source), &frame0);
     }
 
     let latecomer = DEFAULT_SESSIONS as u8 + 10;
     assert_eq!(
-        assembler.process_frame(now, pgn, latecomer, &frame0),
+        assembler.process_frame(now, can_id(pgn, latecomer), &frame0),
         ProcessResult::Ignored
     );
     assert_eq!(
@@ -326,7 +331,7 @@ fn test_pool_exhaustion_preserves_active_sessions() {
     for source in 0..DEFAULT_SESSIONS as u8 {
         assert!(
             matches!(
-                assembler.process_frame(now, pgn, source, &frame1),
+                assembler.process_frame(now, can_id(pgn, source), &frame1),
                 ProcessResult::MessageComplete(_)
             ),
             "session of source {source} was disturbed by the refused sender"
@@ -348,11 +353,11 @@ fn test_same_source_same_sequence_different_pgn() {
     let a0: [u8; 8] = [0b001_00000, 10, 1, 2, 3, 4, 5, 6];
     let b0: [u8; 8] = [0b001_00000, 9, 21, 22, 23, 24, 25, 26];
     assert_eq!(
-        assembler.process_frame(now, pgn_a, source, &a0),
+        assembler.process_frame(now, can_id(pgn_a, source), &a0),
         ProcessResult::FragmentConsumed
     );
     assert_eq!(
-        assembler.process_frame(now, pgn_b, source, &b0),
+        assembler.process_frame(now, can_id(pgn_b, source), &b0),
         ProcessResult::FragmentConsumed
     );
 
@@ -360,7 +365,7 @@ fn test_same_source_same_sequence_different_pgn() {
     let mut payload_a = [0; MAX_FAST_PACKET_PAYLOAD];
     payload_a[..10].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(
-        assembler.process_frame(now, pgn_a, source, &a1),
+        assembler.process_frame(now, can_id(pgn_a, source), &a1),
         ProcessResult::MessageComplete(CompletedMessage {
             payload: payload_a,
             len: 10
@@ -371,7 +376,7 @@ fn test_same_source_same_sequence_different_pgn() {
     let mut payload_b = [0; MAX_FAST_PACKET_PAYLOAD];
     payload_b[..9].copy_from_slice(&[21, 22, 23, 24, 25, 26, 27, 28, 29]);
     assert_eq!(
-        assembler.process_frame(now, pgn_b, source, &b1),
+        assembler.process_frame(now, can_id(pgn_b, source), &b1),
         ProcessResult::MessageComplete(CompletedMessage {
             payload: payload_b,
             len: 9
@@ -389,7 +394,7 @@ fn test_pool_exhaustion_counter_tracks_every_refusal() {
     let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
 
     for source in 0..DEFAULT_SESSIONS as u8 {
-        assembler.process_frame(now, pgn, source, &frame0);
+        assembler.process_frame(now, can_id(pgn, source), &frame0);
     }
     assert_eq!(
         assembler.pool_exhausted(),
@@ -398,7 +403,7 @@ fn test_pool_exhaustion_counter_tracks_every_refusal() {
     );
 
     for extra in 0..3u8 {
-        assembler.process_frame(now, pgn, 100 + extra, &frame0);
+        assembler.process_frame(now, can_id(pgn, 100 + extra), &frame0);
     }
     assert_eq!(assembler.pool_exhausted(), 3);
 }
@@ -422,7 +427,7 @@ fn test_rejected_frames_is_not_a_loss() {
 
     for frame in [&empty, &too_long] {
         assert_eq!(
-            assembler.process_frame(100, pgn, source, frame),
+            assembler.process_frame(100, can_id(pgn, source), frame),
             ProcessResult::Ignored
         );
     }
@@ -450,12 +455,12 @@ fn test_lost_fragments_counts_out_of_sequence() {
     let source = 42;
 
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(100, pgn, source, &frame0);
+    assembler.process_frame(100, can_id(pgn, source), &frame0);
 
     // Frame index 2 while index 1 was never seen.
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     assert_eq!(
-        assembler.process_frame(100, pgn, source, &frame2),
+        assembler.process_frame(100, can_id(pgn, source), &frame2),
         ProcessResult::Ignored
     );
 
@@ -474,16 +479,16 @@ fn test_lost_fragments_counts_orphan_continuation() {
 
     // No session was ever opened for this source.
     assert_eq!(
-        assembler.process_frame(100, pgn, source, &frame1),
+        assembler.process_frame(100, can_id(pgn, source), &frame1),
         ProcessResult::Ignored
     );
     assert_eq!(assembler.lost_fragments(), 1);
 
     // A session that timed out no longer accepts its own fragments.
     let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(200, pgn, source, &frame0);
+    assembler.process_frame(200, can_id(pgn, source), &frame0);
     assert_eq!(
-        assembler.process_frame(200 + SESSION_TIMEOUT_MS + 1, pgn, source, &frame1),
+        assembler.process_frame(200 + SESSION_TIMEOUT_MS + 1, can_id(pgn, source), &frame1),
         ProcessResult::Ignored
     );
     assert_eq!(assembler.lost_fragments(), 2);
@@ -499,9 +504,9 @@ fn test_counters_stay_zero_on_healthy_traffic() {
     let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF];
 
     for source in 0..DEFAULT_SESSIONS as u8 {
-        assembler.process_frame(100, pgn, source, &frame0);
+        assembler.process_frame(100, can_id(pgn, source), &frame0);
         assert!(matches!(
-            assembler.process_frame(150, pgn, source, &frame1),
+            assembler.process_frame(150, can_id(pgn, source), &frame1),
             ProcessResult::MessageComplete(_)
         ));
     }
@@ -539,7 +544,7 @@ fn test_single_frame_pgn_mimicking_a_first_fragment_is_ignored() {
 
     assert!(!assembler.handles(127250));
     assert_eq!(
-        assembler.process_frame(100, 127250, 35, &heading),
+        assembler.process_frame(100, can_id(127250, 35), &heading),
         ProcessResult::Ignored
     );
     assert_eq!(assembler.unknown_pgn(), 1);
@@ -556,7 +561,7 @@ fn test_empty_table_ignores_everything() {
     for pgn in [129540, 129029, 127250] {
         assert!(!assembler.handles(pgn));
         assert_eq!(
-            assembler.process_frame(100, pgn, 1, &frame0),
+            assembler.process_frame(100, can_id(pgn, 1), &frame0),
             ProcessResult::Ignored
         );
     }
@@ -580,7 +585,7 @@ fn test_payload_fitting_in_the_first_frame_completes_at_once() {
         expected[..size].copy_from_slice(&[11, 22, 33, 44, 55, 66][..size]);
 
         assert_eq!(
-            assembler.process_frame(100, 130824, 9, &frame),
+            assembler.process_frame(100, can_id(130824, 9), &frame),
             ProcessResult::MessageComplete(CompletedMessage {
                 payload: expected,
                 len: size,
@@ -606,7 +611,7 @@ fn test_seven_byte_payload_completes_on_the_second_frame() {
 
     let frame0: [u8; 8] = [0b000_00000, 7, 1, 2, 3, 4, 5, 6];
     assert_eq!(
-        assembler.process_frame(100, 130817, 9, &frame0),
+        assembler.process_frame(100, can_id(130817, 9), &frame0),
         ProcessResult::FragmentConsumed
     );
 
@@ -614,7 +619,7 @@ fn test_seven_byte_payload_completes_on_the_second_frame() {
     let mut expected = [0; MAX_FAST_PACKET_PAYLOAD];
     expected[..7].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7]);
     assert_eq!(
-        assembler.process_frame(100, 130817, 9, &frame1),
+        assembler.process_frame(100, can_id(130817, 9), &frame1),
         ProcessResult::MessageComplete(CompletedMessage {
             payload: expected,
             len: 7,
@@ -632,7 +637,7 @@ fn test_only_impossible_sizes_are_rejected() {
         let mut frame = [0u8; 8];
         frame[1] = size;
         assert_eq!(
-            assembler.process_frame(100, 130824, 9, &frame),
+            assembler.process_frame(100, can_id(130824, 9), &frame),
             ProcessResult::Ignored,
             "size {size} must be rejected"
         );
@@ -670,24 +675,24 @@ fn restarted_first_frame_replaces_stale_session() {
     let frames = frames_of_20_bytes(3, 1);
 
     assert_eq!(
-        assembler.process_frame(0, 129029, 10, &frames[0]),
+        assembler.process_frame(0, can_id(129029, 10), &frames[0]),
         ProcessResult::FragmentConsumed
     );
     assert_eq!(
-        assembler.process_frame(10, 129029, 10, &frames[1]),
+        assembler.process_frame(10, can_id(129029, 10), &frames[1]),
         ProcessResult::FragmentConsumed
     );
     // The sender starts over.
     assert_eq!(
-        assembler.process_frame(20, 129029, 10, &frames[0]),
+        assembler.process_frame(20, can_id(129029, 10), &frames[0]),
         ProcessResult::FragmentConsumed
     );
     assert_eq!(
-        assembler.process_frame(30, 129029, 10, &frames[1]),
+        assembler.process_frame(30, can_id(129029, 10), &frames[1]),
         ProcessResult::FragmentConsumed
     );
     assert_eq!(
-        assembler.process_frame(40, 129029, 10, &frames[2]),
+        assembler.process_frame(40, can_id(129029, 10), &frames[2]),
         completed_20_bytes(1)
     );
     assert_eq!(assembler.lost_fragments(), 0);
@@ -704,16 +709,16 @@ fn interleaved_messages_of_one_pgn_from_one_source_both_complete() {
 
     for frame in [&a[0], &b[0], &a[1], &b[1]] {
         assert_eq!(
-            assembler.process_frame(0, 130822, 10, frame),
+            assembler.process_frame(0, can_id(130822, 10), frame),
             ProcessResult::FragmentConsumed
         );
     }
     assert_eq!(
-        assembler.process_frame(0, 130822, 10, &a[2]),
+        assembler.process_frame(0, can_id(130822, 10), &a[2]),
         completed_20_bytes(1)
     );
     assert_eq!(
-        assembler.process_frame(0, 130822, 10, &b[2]),
+        assembler.process_frame(0, can_id(130822, 10), &b[2]),
         completed_20_bytes(101)
     );
 }
@@ -729,15 +734,183 @@ fn pool_size_is_configurable() {
 
     for source in 0..8 {
         assert_eq!(
-            assembler.process_frame(0, 129540, source, &frame0),
+            assembler.process_frame(0, can_id(129540, source), &frame0),
             ProcessResult::FragmentConsumed
         );
     }
     assert_eq!(assembler.pool_exhausted(), 0);
 
     assert_eq!(
-        assembler.process_frame(0, 129540, 8, &frame0),
+        assembler.process_frame(0, can_id(129540, 8), &frame0),
         ProcessResult::Ignored
     );
     assert_eq!(assembler.pool_exhausted(), 1);
+}
+
+//==================================================================================Frame length (DLC)
+
+const TEN_BYTES: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+fn completed(payload: &[u8]) -> ProcessResult {
+    let mut buffer = [0; MAX_FAST_PACKET_PAYLOAD];
+    buffer[..payload.len()].copy_from_slice(payload);
+    ProcessResult::MessageComplete(CompletedMessage {
+        payload: buffer,
+        len: payload.len(),
+    })
+}
+
+#[test]
+/// AUD-010: a first frame of DLC 2 announcing ten bytes, then a continuation made of
+/// its header alone, delivers nothing, whatever the padding a caller would have added.
+fn truncated_frames_never_complete_a_message() {
+    for fill in [0x00, 0xFF] {
+        let mut assembler = FastPacketAssembler::with_pgns(&[129540]);
+        let mut first = [fill; 8];
+        first[..2].copy_from_slice(&[0, 10]);
+        let mut last = [fill; 8];
+        last[0] = 1;
+
+        assert_eq!(
+            assembler.process_frame(0, can_id(129540, 42), &first[..2]),
+            ProcessResult::Ignored
+        );
+        assert_eq!(
+            assembler.process_frame(1, can_id(129540, 42), &last[..1]),
+            ProcessResult::Ignored
+        );
+        assert_eq!(assembler.rejected_frames(), 1);
+        assert_eq!(assembler.lost_fragments(), 1);
+    }
+}
+
+#[test]
+/// A complete first frame followed by a truncated last frame: the session is dropped.
+fn truncated_continuation_drops_the_session() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+    let first = [0, 10, 1, 2, 3, 4, 5, 6];
+
+    assert_eq!(
+        assembler.process_frame(0, id, &first),
+        ProcessResult::FragmentConsumed
+    );
+    // Four bytes are still owed: the last frame needs five bytes, it has four.
+    assert_eq!(
+        assembler.process_frame(1, id, &[1, 7, 8, 9, 10][..4]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 1);
+    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+    // The complete frame that follows finds no session.
+    assert_eq!(
+        assembler.process_frame(2, id, &[1, 7, 8, 9, 10]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 2);
+}
+
+#[test]
+/// A last frame shorter than 8, holding exactly what is left, completes the message.
+fn short_last_frame_with_exactly_its_bytes_completes() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+
+    assert_eq!(
+        assembler.process_frame(0, id, &[0, 10, 1, 2, 3, 4, 5, 6]),
+        ProcessResult::FragmentConsumed
+    );
+    assert_eq!(
+        assembler.process_frame(1, id, &[1, 7, 8, 9, 10]),
+        completed(&TEN_BYTES)
+    );
+    assert_eq!(assembler.rejected_frames() + assembler.lost_fragments(), 0);
+}
+
+#[test]
+/// A first frame of a message of 6 bytes or less needs exactly `2 + size` bytes.
+fn short_message_needs_its_header_and_its_bytes() {
+    let mut assembler = FastPacketAssembler::with_pgns(FAST_PACKET_PGNS_ALL);
+    let id = can_id(130824, 9);
+    let frame = [0, 3, 0xA1, 0xA2, 0xA3, 0xFF, 0xFF, 0xFF];
+
+    assert_eq!(
+        assembler.process_frame(0, id, &frame[..5]),
+        completed(&[0xA1, 0xA2, 0xA3])
+    );
+    // Padded to 8, also fine.
+    assert_eq!(
+        assembler.process_frame(1, id, &frame),
+        completed(&[0xA1, 0xA2, 0xA3])
+    );
+    assert_eq!(
+        assembler.process_frame(2, id, &frame[..4]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.rejected_frames(), 1);
+
+    let six = [0, 6, 1, 2, 3, 4, 5, 6];
+    assert_eq!(
+        assembler.process_frame(3, id, &six[..7]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(
+        assembler.process_frame(4, id, &six),
+        completed(&[1, 2, 3, 4, 5, 6])
+    );
+    assert_eq!(assembler.rejected_frames(), 2);
+}
+
+#[test]
+/// A first frame announcing more than six bytes needs all of its eight.
+fn long_message_first_frame_needs_eight_bytes() {
+    let mut assembler = FastPacketAssembler::new();
+    let first = [0, 10, 1, 2, 3, 4, 5, 6];
+
+    assert_eq!(
+        assembler.process_frame(0, can_id(129540, 42), &first[..7]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.rejected_frames(), 1);
+    assert_eq!(assembler.pool_exhausted(), 0);
+    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+}
+
+#[test]
+/// A middle continuation carries seven bytes: a DLC of 7 is one short.
+fn middle_continuation_needs_eight_bytes() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+
+    assembler.process_frame(0, id, &[0, 20, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        assembler.process_frame(1, id, &[1, 7, 8, 9, 10, 11, 12][..7]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 1);
+    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+}
+
+#[test]
+/// No classic CAN frame holds 0 or more than 8 bytes: refused, first frame or not.
+fn frames_of_no_bytes_or_more_than_eight_are_rejected() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+
+    assert_eq!(assembler.process_frame(0, id, &[]), ProcessResult::Ignored);
+    assert_eq!(
+        assembler.process_frame(0, id, &[0, 10, 1, 2, 3, 4, 5, 6, 7]),
+        ProcessResult::Ignored
+    );
+    assembler.process_frame(0, id, &[0, 10, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        assembler.process_frame(1, id, &[1, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF, 0xFF]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.rejected_frames(), 3);
+    // The session survives the refused frame, and completes.
+    assert_eq!(
+        assembler.process_frame(2, id, &[1, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF]),
+        completed(&TEN_BYTES)
+    );
 }

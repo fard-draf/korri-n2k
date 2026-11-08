@@ -9,6 +9,7 @@ use korri_n2k::core::MAX_PGN_BYTES;
 use korri_n2k::infra::codec::bits::{BitReader, BitWriter};
 use korri_n2k::infra::codec::traits::PgnData;
 use korri_n2k::protocol::messages::*;
+use korri_n2k::protocol::transport::can_id::CanId;
 use korri_n2k::protocol::transport::fast_packet::assembler::{FastPacketAssembler, ProcessResult};
 use korri_n2k::protocol::transport::fast_packet::MAX_FAST_PACKET_PAYLOAD;
 
@@ -435,6 +436,11 @@ fn sixty_four_bit_values_survive() {
 // Fast Packet assembler
 //==============================================================================
 
+/// Priority 6 identifier of a PDU2 `pgn` sent by `source`.
+fn can_id(pgn: u32, source: u8) -> CanId {
+    CanId((6 << 26) | (pgn << 8) | source as u32)
+}
+
 /// Random frames from several sources, with a clock that jumps and wraps.
 #[test]
 fn assembler_survives_an_adversarial_stream() {
@@ -443,10 +449,12 @@ fn assembler_survives_an_adversarial_stream() {
     let mut now: u64 = 0;
 
     for i in 0..200_000u32 {
-        let mut data = [0u8; 8];
+        // A DLC of 0 to 9: the assembler must refuse what a CAN frame cannot be.
+        let mut data = [0u8; 9];
         for byte in data.iter_mut() {
             *byte = rng.next_byte();
         }
+        let len = (rng.next_byte() % 10) as usize;
         let source = rng.next_byte() % 6;
         // Two PGNs of the default table: others are refused before any session.
         let pgn = [129_029, 129_540][(rng.next_byte() % 2) as usize];
@@ -457,7 +465,7 @@ fn assembler_survives_an_adversarial_stream() {
         }
 
         if let ProcessResult::MessageComplete(message) =
-            assembler.process_frame(now, pgn, source, &data)
+            assembler.process_frame(now, can_id(pgn, source), &data[..len])
         {
             assert!(message.len <= message.payload.len());
         }
@@ -481,7 +489,7 @@ fn assembler_reassembles_every_valid_length() {
         frame[1] = expected as u8;
         let first = 6.min(expected);
         frame[2..2 + first].copy_from_slice(&source[..first]);
-        let mut result = assembler.process_frame(0, 126_996, 7, &frame);
+        let mut result = assembler.process_frame(0, can_id(126_996, 7), &frame);
 
         let mut sent = first;
         let mut index = 1u8;
@@ -490,7 +498,8 @@ fn assembler_reassembles_every_valid_length() {
             let mut frame = [0xFFu8; 8];
             frame[0] = index;
             frame[1..1 + take].copy_from_slice(&source[sent..sent + take]);
-            result = assembler.process_frame(0, 126_996, 7, &frame);
+            // Exactly the bytes in use: a short last frame is complete, not padded.
+            result = assembler.process_frame(0, can_id(126_996, 7), &frame[..1 + take]);
             sent += take;
             index += 1;
         }

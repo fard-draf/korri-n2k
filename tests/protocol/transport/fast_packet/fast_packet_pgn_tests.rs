@@ -42,7 +42,7 @@ fn test_pgn_129040_fast_packet_roundtrip() {
         frame_count += 1;
 
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer.now_ms(), pgn, 42, &frame.data)
+            assembler.process_frame(fake_timer.now_ms(), frame.id, &frame.data[..frame.len])
         {
             complete = Some(msg);
             break;
@@ -109,7 +109,7 @@ fn test_pgn_126996_fast_packet_roundtrip() {
         frame_count += 1;
 
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 35, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             complete = Some(msg);
             break;
@@ -186,7 +186,7 @@ fn test_pgn_126998_fast_packet_roundtrip() {
     for frame_result in frames {
         let frame = frame_result.expect("frame build");
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 77, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             complete = Some(msg);
             break;

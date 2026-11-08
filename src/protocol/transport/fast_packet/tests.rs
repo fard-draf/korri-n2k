@@ -22,7 +22,7 @@ fn test_roundtrip_15_bytes() {
     for frame_result in iter {
         let frame = frame_result.unwrap();
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 42, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             result = Some(msg);
             break;
@@ -51,7 +51,7 @@ fn test_roundtrip_max_payload() {
     for frame_result in iter {
         let frame = frame_result.unwrap();
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 30, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             result = Some(msg);
             break;
@@ -66,7 +66,6 @@ fn test_roundtrip_max_payload() {
 #[test]
 /// Interleaved sessions must remain independent.
 fn test_roundtrip_with_interleaved_frames() {
-    let pgn = 129540;
     let fake_timer_ms: u64 = 10;
     let payload_a = [0xAA; 20];
     let payload_b = [
@@ -74,7 +73,7 @@ fn test_roundtrip_with_interleaved_frames() {
     ];
 
     let builder_a = FastPacketBuilder::new(129540, 10, None, &payload_a);
-    let builder_b = FastPacketBuilder::new(129025, 20, None, &payload_b);
+    let builder_b = FastPacketBuilder::new(129540, 20, None, &payload_b);
 
     let mut iter_a = builder_a.build();
     let mut iter_b = builder_b.build();
@@ -87,14 +86,15 @@ fn test_roundtrip_with_interleaved_frames() {
         let mut done_b = false;
 
         if let Some(frame_result) = iter_a.next() {
-            assembler.process_frame(fake_timer_ms, pgn, 10, &frame_result.unwrap().data);
+            let frame = frame_result.unwrap();
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len]);
         } else {
             done_a = true;
         }
 
         if let Some(frame_result) = iter_b.next() {
-            let result =
-                assembler.process_frame(fake_timer_ms, pgn, 20, &frame_result.unwrap().data);
+            let frame = frame_result.unwrap();
+            let result = assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len]);
             if let ProcessResult::MessageComplete(msg) = result {
                 // Stream B completes first (shorter payload)
                 assert_eq!(msg.len, 15);

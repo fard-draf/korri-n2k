@@ -120,6 +120,21 @@ instead of rejected.
   the same limit (see the 64-bit latitude and longitude of 129029).
 - **BREAKING**: `FastPacketAssembler::process_frame` now takes `now_ms: u64`
   instead of `u32`, matching `Clock::now_ms` and `AddressClaimEngine::poll`.
+- **BREAKING**: `FastPacketAssembler::process_frame(now_ms, id: CanId, data: &[u8])`
+  replaces `(now_ms, pgn, source_address, &[u8; 8])`. The PGN and the source
+  address come from the identifier, and `data` holds the bytes the frame
+  carries (`&frame.data[..frame.len]`), not an eight-byte buffer: the DLC used
+  to vanish before the assembler, so callers padded a short frame with `0xFF`
+  or zeros and a first frame of DLC 2 announcing ten bytes, then a
+  continuation of DLC 1, came out as a complete ten-byte message of padding.
+  A first frame must now carry `2 + min(size, 6)` bytes and a continuation
+  `1 + min(remaining, 7)`; a shorter frame is refused, and a last frame of DLC
+  below 8 that holds exactly what is left is accepted. A frame of no bytes or
+  of more than eight is refused. Do not pad any more.
+- **BREAKING**: the counters follow. `rejected_frames` also counts a first
+  frame shorter than it announces and a frame of 0 or more than 8 bytes;
+  `lost_fragments` also counts a continuation shorter than what the message
+  still needs, which drops its session like an out-of-sequence one.
 - **BREAKING**: `canboat.json` is CANboat v9.1.0. Every generated type follows
   it; the entries below are the ones a caller is likely to hit.
 - **BREAKING**: one-bit yes/no fields use `YesNo1bit` instead of `YesNo`. In

@@ -9,10 +9,18 @@
 
 use korri_n2k::infra::codec::traits::PgnData;
 use korri_n2k::protocol::messages::{Pgn129029, Pgn129040};
-use korri_n2k::protocol::transport::fast_packet::{
-    assembler::{FastPacketAssembler, ProcessResult},
-    builder::FastPacketBuilder,
+use korri_n2k::protocol::transport::{
+    can_id::CanId,
+    fast_packet::{
+        assembler::{FastPacketAssembler, ProcessResult},
+        builder::FastPacketBuilder,
+    },
 };
+
+/// Priority 6 identifier of a PDU2 `pgn` sent by `source`, for frames written by hand.
+fn can_id(pgn: u32, source: u8) -> CanId {
+    CanId((6 << 26) | (pgn << 8) | source as u32)
+}
 
 //==================================================================================
 // PHASE 2: TESTS WITH REAL PGNS
@@ -59,7 +67,7 @@ fn test_roundtrip_pgn_129029() {
         frame_count += 1;
 
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 42, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             complete = Some(msg);
             break;
@@ -160,7 +168,7 @@ fn test_interleaved_multiple_pgns() {
             if let Some(frame_result) = frames_ais.next() {
                 let frame = frame_result.expect("Valid AIS frame");
                 if let ProcessResult::MessageComplete(msg) =
-                    assembler.process_frame(fake_timer_ms, pgn_ais, 10, &frame.data)
+                    assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
                 {
                     ais_complete = Some(msg);
                 }
@@ -174,7 +182,7 @@ fn test_interleaved_multiple_pgns() {
             if let Some(frame_result) = frames_gnss.next() {
                 let frame = frame_result.expect("Valid GNSS frame");
                 if let ProcessResult::MessageComplete(msg) =
-                    assembler.process_frame(fake_timer_ms, pgn_gnss, 20, &frame.data)
+                    assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
                 {
                     gnss_complete = Some(msg);
                 }
@@ -224,21 +232,21 @@ fn test_assembler_sequence_wrap() {
 
     // Complete message using sequence identifier 7 (upper bits)
     let frame_seq7: [u8; 8] = [0b111_00000, 15, 1, 2, 3, 4, 5, 6];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame_seq7);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_seq7);
     assert!(
         matches!(result, ProcessResult::FragmentConsumed),
         "Frame with sequence 7 should be consumed"
     );
 
     let frame_seq7_cont: [u8; 8] = [0b111_00001, 7, 8, 9, 10, 11, 12, 13];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame_seq7_cont);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_seq7_cont);
     assert!(
         matches!(result, ProcessResult::FragmentConsumed),
         "Second frame with the same sequence should be accepted"
     );
 
     let frame_seq7_end: [u8; 8] = [0b111_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame_seq7_end);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_seq7_end);
 
     // Ensure the message is considered complete
     assert!(
@@ -248,7 +256,7 @@ fn test_assembler_sequence_wrap() {
 
     // New message: wrap sequence counter 7 → 0
     let frame_seq0_new: [u8; 8] = [0b000_00000, 9, 42, 43, 44, 45, 46, 47];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame_seq0_new);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_seq0_new);
     assert!(
         matches!(result, ProcessResult::FragmentConsumed),
         "Next message with sequence 0 should be accepted after wrapping"
@@ -268,7 +276,7 @@ fn test_assembler_out_of_order() {
 
     // First frame: start of session (sequence 0)
     let frame0: [u8; 8] = [0b000_00000, 20, 1, 2, 3, 4, 5, 6];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame0);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame0);
     assert!(
         matches!(result, ProcessResult::FragmentConsumed),
         "First frame should be consumed"
@@ -276,7 +284,7 @@ fn test_assembler_out_of_order() {
 
     // Send frame 2 before frame 1 (out of order)
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 16, 17, 18, 19, 20];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame2);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame2);
     assert!(
         matches!(result, ProcessResult::Ignored),
         "Out-of-sequence frame should be ignored"
@@ -284,7 +292,7 @@ fn test_assembler_out_of_order() {
 
     // Check that the session resets and a new frame 0 starts a new session
     let new_frame0: [u8; 8] = [0b000_00000, 10, 100, 101, 102, 103, 104, 105];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &new_frame0);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &new_frame0);
     assert!(
         matches!(result, ProcessResult::FragmentConsumed),
         "A new session should start after reset"
@@ -304,13 +312,13 @@ fn test_assembler_partial_message() {
 
     // Start of message: three frames required
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(fake_timer_ms, pgn, source, &frame0);
+    assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame0);
 
     // ⚠️ Simulate loss of frame 1
 
     // Receive frame 2 directly (invalid sequence)
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-    let result = assembler.process_frame(fake_timer_ms, pgn, source, &frame2);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame2);
 
     assert!(
         matches!(result, ProcessResult::Ignored),
@@ -331,19 +339,19 @@ fn test_assembler_duplicate_frame() {
 
     // First frame
     let frame0: [u8; 8] = [0b000_00000, 10, 1, 2, 3, 4, 5, 6];
-    let result1 = assembler.process_frame(fake_timer_ms, pgn, source, &frame0);
+    let result1 = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame0);
     assert!(matches!(result1, ProcessResult::FragmentConsumed));
 
     // ⚠️ Retransmit the same frame (duplicate)
     assert!(matches!(
-        assembler.process_frame(fake_timer_ms, pgn, source, &frame0),
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame0),
         ProcessResult::FragmentConsumed
     ));
 
     // The message must still complete from the continuation, with its 10 bytes.
     let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF];
     let ProcessResult::MessageComplete(message) =
-        assembler.process_frame(fake_timer_ms, pgn, source, &frame1)
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame1)
     else {
         panic!("the duplicate must not lose the message");
     };
@@ -366,7 +374,7 @@ fn test_assembler_max_sessions() {
     // Start four concurrent sessions (current limit = 4)
     for source_addr in 1..=4 {
         let frame: [u8; 8] = [0b000_00000, 20, source_addr, 0, 0, 0, 0, 0];
-        let result = assembler.process_frame(fake_timer_ms, pgn, source_addr, &frame);
+        let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_addr), &frame);
         assert!(
             matches!(result, ProcessResult::FragmentConsumed),
             "Session {source_addr} should be accepted"
@@ -375,7 +383,7 @@ fn test_assembler_max_sessions() {
 
     // Attempt to create a fifth session (must fail)
     let frame5: [u8; 8] = [0b000_00000, 20, 5, 0, 0, 0, 0, 0];
-    let result = assembler.process_frame(fake_timer_ms, pgn, 5, &frame5);
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, 5), &frame5);
 
     assert!(
         matches!(result, ProcessResult::Ignored),
@@ -417,7 +425,7 @@ fn test_stress_100_pgns() {
 
         for frame_result in frames {
             let frame = frame_result.expect("Valid frame");
-            let result = assembler.process_frame(fake_timer_ms, pgn_ais, source, &frame.data);
+            let result = assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len]);
 
             if let ProcessResult::MessageComplete(msg) = result {
                 // Quick validation of the message
@@ -497,7 +505,7 @@ fn test_short_fast_packet_round_trips_through_assembler() {
     for frame in FastPacketBuilder::new(pgn, 42, None, &payload).build() {
         let frame = frame.expect("Frame construction should succeed");
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(10, pgn, 42, &frame.data)
+            assembler.process_frame(10, frame.id, &frame.data[..frame.len])
         {
             complete = Some(msg);
         }

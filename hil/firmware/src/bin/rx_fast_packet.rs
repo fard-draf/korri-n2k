@@ -35,13 +35,10 @@ async fn main(spawner: embassy_executor::Spawner) {
             continue;
         }
 
-        // `process_frame` takes eight bytes and never sees the DLC.
-        let mut data = [0xFF; 8];
-        let len = frame.len.min(8);
-        data[..len].copy_from_slice(&frame.data[..len]);
+        // Exactly the bytes the frame carries: the assembler checks the DLC.
         let now_ms = Instant::now().as_millis();
         if let ProcessResult::MessageComplete(message) =
-            assembler.process_frame(now_ms, PGN, INJECTOR_ADDRESS, &data)
+            assembler.process_frame(now_ms, frame.id, &frame.data[..frame.len])
         {
             if message.len != PAYLOAD_LEN
                 || message.payload[..PAYLOAD_LEN] != injected_payload(received)

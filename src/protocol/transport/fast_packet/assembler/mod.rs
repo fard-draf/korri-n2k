@@ -1,6 +1,7 @@
 //! NMEA 2000 Fast Packet assembler: rebuilds application messages by
 //! aggregating the CAN frames of a multi-packet session.
 use super::{FAST_PACKET_PGNS, MAX_FAST_PACKET_PAYLOAD};
+use crate::protocol::transport::can_id::CanId;
 
 //==================================================================================Constants
 
@@ -187,15 +188,19 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
         self.pool_exhausted
     }
 
-    /// First frames announcing a size of zero, or one above
-    /// `MAX_FAST_PACKET_PAYLOAD`. Not a loss: no Fast Packet can carry that, so
-    /// the frame is not one this assembler handles.
+    /// Frames this assembler cannot take for Fast Packet: a first frame announcing
+    /// a size of zero or one above `MAX_FAST_PACKET_PAYLOAD`, or carrying fewer
+    /// bytes than it announces (its DLC is shorter than `2 + min(size, 6)`), and a
+    /// frame of no bytes or of more than eight. Not a loss: no Fast Packet can
+    /// look like that, so the frame is not one this assembler handles.
     pub fn rejected_frames(&self) -> u32 {
         self.rejected_frames
     }
 
-    /// Continuation frames dropped because they arrived out of sequence or
-    /// belonged to no live session. Each one leaves a message incomplete.
+    /// Continuation frames dropped because they arrived out of sequence, belonged
+    /// to no live session, or carried fewer bytes than the message still needs
+    /// (its DLC is shorter than `1 + min(remaining, 7)`). Each one leaves a
+    /// message incomplete.
     pub fn lost_fragments(&self) -> u32 {
         self.lost_fragments
     }
@@ -210,21 +215,31 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     //==================================================================================Process Functions
     /// Process a CAN frame that may belong to a Fast Packet session.
     ///
-    /// * `source_address` – logical address of the sender (part of the session
-    ///   key, with the PGN and the sequence ID)
-    /// * `data` – raw 8-byte payload of the received CAN frame
+    /// * `id` – identifier of the received frame: its PGN and source address
+    ///   (part of the session key, with the sequence ID)
+    /// * `data` – the bytes the frame carries, as many as its DLC says, no more
+    ///   (`&frame.data[..frame.len]`). Do not pad: the length is how a frame that
+    ///   lost its tail is told from a short last frame.
+    ///
+    /// A first frame must carry `2 + min(size, 6)` bytes, a continuation
+    /// `1 + min(remaining, 7)`: a shorter one is refused, never completed with
+    /// bytes that did not arrive. A last frame of DLC below 8 is fine when it
+    /// holds exactly what is left.
     ///
     /// Returns a `ProcessResult` indicating whether the frame was ignored,
     /// consumed, or completed the message. A PGN outside the table is ignored.
-    pub fn process_frame(
-        &mut self,
-        now_ms: u64,
-        pgn: u32,
-        source_address: u8,
-        data: &[u8; 8],
-    ) -> ProcessResult {
+    pub fn process_frame(&mut self, now_ms: u64, id: CanId, data: &[u8]) -> ProcessResult {
+        let pgn = id.pgn();
+        let source_address = id.source_address();
         if !self.handles(pgn) {
             self.unknown_pgn += 1;
+            return ProcessResult::Ignored;
+        }
+
+        // A classic CAN frame carries 0 to 8 bytes, and a Fast Packet frame at least
+        // its header byte.
+        if data.is_empty() || data.len() > 8 {
+            self.rejected_frames += 1;
             return ProcessResult::Ignored;
         }
 
@@ -232,10 +247,12 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
         let sequence_id = (data[0] >> 5) & 0x07;
 
         if frame_index == 0 {
-            // First frame: carries the total expected size.
-            let expected_size = data[1] as usize;
+            // First frame: carries the total expected size, then up to six bytes.
+            let expected_size = data.get(1).copied().unwrap_or(0) as usize;
 
-            if !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size) {
+            if !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size)
+                || data.len() < 2 + expected_size.min(FIRST_FRAME_PAYLOAD)
+            {
                 self.rejected_frames += 1;
                 return ProcessResult::Ignored;
             }
@@ -286,7 +303,8 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 session.pgn = pgn;
                 session.last_seen_ms = now_ms;
 
-                session.buffer[0..FIRST_FRAME_PAYLOAD].copy_from_slice(&data[2..]);
+                session.buffer[0..FIRST_FRAME_PAYLOAD]
+                    .copy_from_slice(&data[2..2 + FIRST_FRAME_PAYLOAD]);
                 session.current_size = FIRST_FRAME_PAYLOAD;
 
                 return ProcessResult::FragmentConsumed;
@@ -309,11 +327,17 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                     return ProcessResult::Ignored;
                 }
 
-                session.last_frame_index = frame_index;
-                session.last_seen_ms = now_ms;
-
                 let bytes_needed = session.expected_size - session.current_size;
                 let copy_len = bytes_needed.min(CONTINUATION_PAYLOAD);
+
+                if data.len() < 1 + copy_len {
+                    session.reset();
+                    self.lost_fragments += 1;
+                    return ProcessResult::Ignored;
+                }
+
+                session.last_frame_index = frame_index;
+                session.last_seen_ms = now_ms;
 
                 let data_slice = &data[1..(1 + copy_len)];
                 let buffer_slice =

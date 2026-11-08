@@ -994,7 +994,6 @@ fn replay_real_backbone_capture() {
 
         let id = CanId(raw);
         let pgn = id.pgn();
-        let src = id.source_address();
         frames += 1;
 
         let payload: Vec<u8>;
@@ -1005,9 +1004,7 @@ fn replay_real_backbone_capture() {
             if data.len() < 8 {
                 continue;
             }
-            let mut buf = [0u8; 8];
-            buf.copy_from_slice(data);
-            match assembler.process_frame(ts_us / 1000, pgn, src, &buf) {
+            match assembler.process_frame(ts_us / 1000, id, data) {
                 ProcessResult::MessageComplete(m) => {
                     completed += 1;
                     payload = m.payload[..m.len].to_vec();
