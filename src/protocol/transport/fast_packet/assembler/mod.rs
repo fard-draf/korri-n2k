@@ -18,6 +18,12 @@ const FIRST_FRAME_PAYLOAD: usize = 6;
 /// Useful bytes a continuation frame carries, after the sequence header.
 const CONTINUATION_PAYLOAD: usize = 7;
 
+/// Frames of a message of `size` bytes, more than `FIRST_FRAME_PAYLOAD`: the first,
+/// then seven bytes each, the last one holding what is left. At most 32 (223 bytes).
+fn frame_count(size: usize) -> usize {
+    1 + (size - FIRST_FRAME_PAYLOAD).div_ceil(CONTINUATION_PAYLOAD)
+}
+
 //==================================================================================Enums and Structs
 // TODO: pass the completed message as an out-parameter of `process_frame` instead of
 // returning it here. The caller would then own the buffer once, outside the receive
@@ -69,8 +75,8 @@ struct FastPacketSession {
     sequence_id: u8,
     buffer: [u8; MAX_FAST_PACKET_PAYLOAD],
     expected_size: usize,
-    current_size: usize,
-    last_frame_index: u8,
+    /// Bit `n` is set once frame `n` (0 = the first) has been stored.
+    received_frames: u32,
     last_seen_ms: u64,
 }
 
@@ -85,8 +91,7 @@ impl FastPacketSession {
             sequence_id: 0,
             buffer: [0; MAX_FAST_PACKET_PAYLOAD],
             expected_size: 0,
-            current_size: 0,
-            last_frame_index: 0,
+            received_frames: 0,
             last_seen_ms: 0,
         }
     }
@@ -97,8 +102,7 @@ impl FastPacketSession {
         self.pgn = 0;
         self.sequence_id = 0;
         self.expected_size = 0;
-        self.current_size = 0;
-        self.last_frame_index = 0;
+        self.received_frames = 0;
     }
 
     fn is_free(&self, now_ms: u64) -> bool {
@@ -119,7 +123,9 @@ impl FastPacketSession {
 /// destination being the one of the identifier (`None` for a PDU2 PGN). A sender
 /// can interleave messages of one PGN, and addressed PGNs (126208, 126464, 126720)
 /// it sends to two devices at once stay apart. A first frame with the key of a
-/// session already open restarts it.
+/// session already open restarts it. The first frame opens the session; the
+/// continuations that follow may arrive in any order, and the message completes
+/// when every frame of it has. A repeated frame drops the session.
 ///
 /// Limits: the messages a source aborts, each with a different sequence ID, hold
 /// one slot apiece until `SESSION_TIMEOUT_MS` has passed, and a full pool refuses
@@ -208,10 +214,14 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
         self.rejected_frames
     }
 
-    /// Continuation frames dropped because they arrived out of sequence, belonged
-    /// to no live session, or carried fewer bytes than the message still needs
-    /// (its DLC is shorter than `1 + min(remaining, 7)`). Each one leaves a
-    /// message incomplete.
+    /// Continuation frames dropped because their index was already stored (a
+    /// duplicate) or past the frames the first frame announced, because they
+    /// belonged to no live session (never opened, or expired), or because they
+    /// carried fewer bytes than their slice of the message (its DLC is shorter
+    /// than `1 + min(bytes of that frame, 7)`). A duplicate, an impossible index or
+    /// a short frame also drops the session it hit. A continuation that skips ahead
+    /// is not a loss: it is kept, and a frame that never comes shows as
+    /// `expired_sessions`. Each one leaves a message incomplete.
     pub fn lost_fragments(&self) -> u32 {
         self.lost_fragments
     }
@@ -233,7 +243,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     ///   lost its tail is told from a short last frame.
     ///
     /// A first frame must carry `2 + min(size, 6)` bytes, a continuation
-    /// `1 + min(remaining, 7)`: a shorter one is refused, never completed with
+    /// `1 + min(bytes of its slice, 7)`: a shorter one is refused, never completed with
     /// bytes that did not arrive. A last frame of DLC below 8 is fine when it
     /// holds exactly what is left.
     ///
@@ -314,13 +324,12 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 session.destination = destination;
                 session.expected_size = expected_size;
                 session.sequence_id = sequence_id;
-                session.last_frame_index = 0;
                 session.pgn = pgn;
                 session.last_seen_ms = now_ms;
 
                 session.buffer[0..FIRST_FRAME_PAYLOAD]
                     .copy_from_slice(&data[2..2 + FIRST_FRAME_PAYLOAD]);
-                session.current_size = FIRST_FRAME_PAYLOAD;
+                session.received_frames = 1;
 
                 return ProcessResult::FragmentConsumed;
             } else {
@@ -337,14 +346,18 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                     && s.sequence_id == sequence_id
                     && !s.is_expired(now_ms)
             }) {
-                if frame_index != session.last_frame_index.wrapping_add(1) {
+                // The first frame fixed the frame count: an index past it, or one
+                // already stored (a duplicate), cannot belong to this message.
+                let frame = frame_index as usize;
+                let frames = frame_count(session.expected_size);
+                if frame >= frames || session.received_frames & (1 << frame) != 0 {
                     session.reset();
                     self.lost_fragments += 1;
                     return ProcessResult::Ignored;
                 }
 
-                let bytes_needed = session.expected_size - session.current_size;
-                let copy_len = bytes_needed.min(CONTINUATION_PAYLOAD);
+                let offset = FIRST_FRAME_PAYLOAD + CONTINUATION_PAYLOAD * (frame - 1);
+                let copy_len = (session.expected_size - offset).min(CONTINUATION_PAYLOAD);
 
                 if data.len() < 1 + copy_len {
                     session.reset();
@@ -352,17 +365,11 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                     return ProcessResult::Ignored;
                 }
 
-                session.last_frame_index = frame_index;
+                session.buffer[offset..offset + copy_len].copy_from_slice(&data[1..1 + copy_len]);
+                session.received_frames |= 1 << frame;
                 session.last_seen_ms = now_ms;
 
-                let data_slice = &data[1..(1 + copy_len)];
-                let buffer_slice =
-                    &mut session.buffer[session.current_size..(session.current_size + copy_len)];
-
-                buffer_slice.copy_from_slice(data_slice);
-                session.current_size += copy_len;
-
-                if session.current_size >= session.expected_size {
+                if session.received_frames == u32::MAX >> (32 - frames) {
                     // Copy the complete message into a dedicated return structure.
                     let mut payload_buffer = [0; MAX_FAST_PACKET_PAYLOAD];
                     let payload_len = session.expected_size;

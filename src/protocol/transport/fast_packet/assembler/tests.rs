@@ -65,7 +65,7 @@ fn test_full_fast_packet_reassembly() {
 }
 
 #[test]
-/// Ignore an out-of-sequence frame and reset the session.
+/// A continuation that skips ahead is kept: the missing one may still come.
 fn test_out_of_sequence_packet() {
     let mut assembler = FastPacketAssembler::new();
     let source_address = 10;
@@ -74,13 +74,18 @@ fn test_out_of_sequence_packet() {
 
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
     assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame0);
-    // Send frame index 2 while skipping frame index 1
+    // Send frame index 2 before frame index 1
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame2);
-    // The assembler must drop the frame and abandon the message
-    assert_eq!(result, ProcessResult::Ignored);
-    // Ensure the session was released
-    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+    assert_eq!(result, ProcessResult::FragmentConsumed);
+    assert_eq!(assembler.sessions[0].state, SessionState::InProgress);
+    // Frame index 1 completes the message.
+    let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 11, 12, 13];
+    let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source_address), &frame1);
+    assert_eq!(
+        result,
+        completed(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+    );
 }
 
 #[test]
@@ -464,23 +469,31 @@ fn test_rejected_frames_is_not_a_loss() {
 }
 
 #[test]
-/// An out-of-sequence continuation loses the message being assembled.
-fn test_lost_fragments_counts_out_of_sequence() {
+/// A repeated or impossible continuation index loses the message being assembled.
+fn test_lost_fragments_counts_duplicates_and_impossible_indexes() {
     let mut assembler = FastPacketAssembler::new();
     let pgn = 129540;
     let source = 42;
+    let id = can_id(pgn, source);
 
+    // 15 bytes: frames 0, 1 and 2.
     let frame0: [u8; 8] = [0b000_00000, 15, 1, 2, 3, 4, 5, 6];
-    assembler.process_frame(100, can_id(pgn, source), &frame0);
-
-    // Frame index 2 while index 1 was never seen.
-    let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+    let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 11, 12, 13];
+    assembler.process_frame(100, id, &frame0);
+    assembler.process_frame(100, id, &frame1);
     assert_eq!(
-        assembler.process_frame(100, can_id(pgn, source), &frame2),
+        assembler.process_frame(100, id, &frame1),
         ProcessResult::Ignored
     );
-
     assert_eq!(assembler.lost_fragments(), 1);
+
+    assembler.process_frame(100, id, &frame0);
+    let frame3: [u8; 8] = [0b000_00011, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+    assert_eq!(
+        assembler.process_frame(100, id, &frame3),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 2);
     assert_eq!(assembler.rejected_frames(), 0);
 }
 
@@ -989,4 +1002,179 @@ fn destination_is_none_for_pdu2_and_the_address_for_pdu1() {
             completed_20_bytes(1, destination)
         );
     }
+}
+
+//==================================================================================Reordered fragments
+
+/// The frames of the message `0, 1, 2, …` of `len` bytes (more than 6): index 0 first,
+/// then the continuations, the last one holding exactly its bytes.
+struct Frames {
+    data: [[u8; 8]; 32],
+    dlc: [usize; 32],
+    count: usize,
+}
+
+impl Frames {
+    fn of_message(len: u8) -> Self {
+        let mut frames = Frames {
+            data: [[0xFF; 8]; 32],
+            dlc: [0; 32],
+            count: 1,
+        };
+        frames.data[0][1] = len;
+        for byte in 0..len {
+            let (frame, offset) = match byte {
+                0..=5 => (0, 2 + byte as usize),
+                _ => ((byte as usize - 6) / 7 + 1, (byte as usize - 6) % 7 + 1),
+            };
+            frames.data[frame][0] = frame as u8;
+            frames.data[frame][offset] = byte;
+            frames.dlc[frame] = offset + 1;
+            frames.count = frame + 1;
+        }
+        frames
+    }
+
+    fn get(&self, index: usize) -> &[u8] {
+        &self.data[index][..self.dlc[index]]
+    }
+}
+
+fn message_bytes(len: u8) -> ProcessResult {
+    let mut payload = [0; MAX_FAST_PACKET_PAYLOAD];
+    for (i, byte) in payload[..len as usize].iter_mut().enumerate() {
+        *byte = i as u8;
+    }
+    completed(&payload[..len as usize])
+}
+
+#[test]
+/// Continuations 3, 1, 2 after the first frame give the intact message.
+fn continuations_in_any_order_complete_the_message() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+    let frames = Frames::of_message(27);
+    assert_eq!(frames.count, 4);
+
+    assert_eq!(
+        assembler.process_frame(0, id, frames.get(0)),
+        ProcessResult::FragmentConsumed
+    );
+    for index in [3, 1] {
+        assert_eq!(
+            assembler.process_frame(1, id, frames.get(index)),
+            ProcessResult::FragmentConsumed
+        );
+    }
+    assert_eq!(
+        assembler.process_frame(2, id, frames.get(2)),
+        message_bytes(27)
+    );
+    assert_eq!(assembler.lost_fragments(), 0);
+}
+
+#[test]
+/// A short last frame arriving before the others still lands at its own offset.
+fn short_last_frame_first_lands_at_its_offset() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+    let frames = Frames::of_message(26); // last frame: index and 6 bytes
+
+    assembler.process_frame(0, id, frames.get(0));
+    for index in [3, 2] {
+        assert_eq!(
+            assembler.process_frame(0, id, frames.get(index)),
+            ProcessResult::FragmentConsumed
+        );
+    }
+    assert_eq!(
+        assembler.process_frame(0, id, frames.get(1)),
+        message_bytes(26)
+    );
+}
+
+#[test]
+/// Every length a Fast Packet carries, continuations in reverse order, last frame exact.
+fn every_length_reassembles_from_reversed_continuations() {
+    for len in 7..=223u8 {
+        let mut assembler = FastPacketAssembler::new();
+        let id = can_id(129540, 42);
+        let frames = Frames::of_message(len);
+
+        assembler.process_frame(0, id, frames.get(0));
+        for index in (2..frames.count).rev() {
+            assert_eq!(
+                assembler.process_frame(0, id, frames.get(index)),
+                ProcessResult::FragmentConsumed,
+                "length {len}"
+            );
+        }
+        assert_eq!(
+            assembler.process_frame(0, id, frames.get(1)),
+            message_bytes(len),
+            "length {len}"
+        );
+        assert_eq!(assembler.lost_fragments(), 0);
+    }
+}
+
+#[test]
+/// A frame that arrives twice resets the session: nothing is delivered, the rest is orphaned.
+fn duplicate_continuation_resets_the_session() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+    let frames = Frames::of_message(20);
+
+    assembler.process_frame(0, id, frames.get(0));
+    assembler.process_frame(0, id, frames.get(1));
+    assert_eq!(
+        assembler.process_frame(0, id, frames.get(1)),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 1);
+    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+    assert_eq!(
+        assembler.process_frame(0, id, frames.get(2)),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 2);
+}
+
+#[test]
+/// An index past the frames the first frame announced resets the session.
+fn continuation_index_past_the_announced_frames_resets_the_session() {
+    let mut assembler = FastPacketAssembler::new();
+    let id = can_id(129540, 42);
+    let frames = Frames::of_message(20); // frames 0, 1, 2
+
+    assembler.process_frame(0, id, frames.get(0));
+    assert_eq!(
+        assembler.process_frame(0, id, &[3, 1, 2, 3, 4, 5, 6, 7]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 1);
+    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+}
+
+#[test]
+/// A continuation that never comes leaves the session to expire, and the slot is
+/// counted as expired when a new message takes it.
+fn missing_continuation_expires_after_the_timeout() {
+    let mut assembler = FastPacketAssembler::<1>::with_pool(&[129540]);
+    let id = can_id(129540, 42);
+    let frames = Frames::of_message(20);
+
+    assembler.process_frame(0, id, frames.get(0));
+    assembler.process_frame(10, id, frames.get(2));
+    // Frame 1 comes more than the timeout after the last fragment: too late.
+    assert_eq!(
+        assembler.process_frame(10 + SESSION_TIMEOUT_MS + 1, id, frames.get(1)),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.expired_sessions(), 0);
+    assert_eq!(
+        assembler.process_frame(10 + SESSION_TIMEOUT_MS + 2, id, frames.get(0)),
+        ProcessResult::FragmentConsumed
+    );
+    assert_eq!(assembler.expired_sessions(), 1);
 }

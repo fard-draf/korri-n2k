@@ -144,6 +144,17 @@ instead of rejected.
   identifier, `Some(255)` for the global address) and `None` for a PDU2 PGN.
   `None` and `Some(255)` both mean "for everybody". `CompletedMessage` is now
   `#[non_exhaustive]`: only the assembler builds it, so match it with `..`.
+- `FastPacketAssembler` takes the continuations of a message in any order. The
+  first frame opens the session; each continuation is stored at its own offset
+  (`6 + 7 * (index - 1)`) and the message completes when every frame of it is
+  in, tracked by a 32-bit mask (223 bytes is 32 frames at most). Until now a
+  continuation that skipped ahead reset the session and the message was lost.
+  A frame that never comes shows as `expired_sessions` once the 500 ms timeout
+  has passed. A repeated continuation index, or one past the frames the first
+  frame announced, drops the session and counts as a `lost_fragments`: that
+  counter no longer includes a continuation that merely skips ahead. A first
+  frame with the key of an open session still restarts it. A continuation
+  arriving before its first frame is still ignored.
 - **BREAKING**: `canboat.json` is CANboat v9.1.0. Every generated type follows
   it; the entries below are the ones a caller is likely to hit.
 - **BREAKING**: one-bit yes/no fields use `YesNo1bit` instead of `YesNo`. In

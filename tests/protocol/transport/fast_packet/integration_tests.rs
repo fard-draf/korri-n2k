@@ -266,15 +266,15 @@ fn test_assembler_sequence_wrap() {
 #[test]
 /// Verify behavior when frames arrive out of order.
 ///
-/// Frames with incorrect sequence numbers must cause the assembler to drop the
-/// current session and ignore fragments until a fresh start is detected.
+/// Continuations may come in any order: the message completes once every frame is in,
+/// and a new first frame of the same key restarts the session.
 fn test_assembler_out_of_order() {
     let mut assembler = FastPacketAssembler::new();
     let source = 50;
     let pgn = 129540;
     let fake_timer_ms: u64 = 10;
 
-    // First frame: start of session (sequence 0)
+    // First frame: start of session (sequence 0), 20 bytes in three frames
     let frame0: [u8; 8] = [0b000_00000, 20, 1, 2, 3, 4, 5, 6];
     let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame0);
     assert!(
@@ -286,24 +286,35 @@ fn test_assembler_out_of_order() {
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 16, 17, 18, 19, 20];
     let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame2);
     assert!(
-        matches!(result, ProcessResult::Ignored),
-        "Out-of-sequence frame should be ignored"
+        matches!(result, ProcessResult::FragmentConsumed),
+        "An early continuation should be kept"
     );
 
-    // Check that the session resets and a new frame 0 starts a new session
+    let frame1: [u8; 8] = [0b000_00001, 7, 8, 9, 10, 11, 12, 13];
+    let ProcessResult::MessageComplete(message) =
+        assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame1)
+    else {
+        panic!("the last missing frame must complete the message");
+    };
+    assert_eq!(
+        &message.payload[..message.len],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    );
+
+    // A new first frame starts a new session
     let new_frame0: [u8; 8] = [0b000_00000, 10, 100, 101, 102, 103, 104, 105];
     let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &new_frame0);
     assert!(
         matches!(result, ProcessResult::FragmentConsumed),
-        "A new session should start after reset"
+        "A new session should start"
     );
 }
 
 #[test]
 /// Test handling of partial messages (missing frames).
 ///
-/// Simulate frame loss on the CAN bus. The assembler must detect the incorrect
-/// sequence and drop the incomplete message.
+/// Simulate frame loss on the CAN bus. The message never completes, and the
+/// session is reclaimed once the timeout has passed.
 fn test_assembler_partial_message() {
     let mut assembler = FastPacketAssembler::new();
     let source = 60;
@@ -316,14 +327,19 @@ fn test_assembler_partial_message() {
 
     // ⚠️ Simulate loss of frame 1
 
-    // Receive frame 2 directly (invalid sequence)
+    // Receive frame 2 directly: kept, but the message is not complete
     let frame2: [u8; 8] = [0b000_00010, 14, 15, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     let result = assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame2);
 
     assert!(
-        matches!(result, ProcessResult::Ignored),
-        "Partial messages must be rejected"
+        matches!(result, ProcessResult::FragmentConsumed),
+        "A partial message must not be delivered"
     );
+
+    // The next message of the same key takes the stale session over, counted as expired.
+    let result = assembler.process_frame(fake_timer_ms + 501, can_id(pgn, source), &frame0);
+    assert!(matches!(result, ProcessResult::FragmentConsumed));
+    assert_eq!(assembler.expired_sessions(), 1);
 }
 
 #[test]
