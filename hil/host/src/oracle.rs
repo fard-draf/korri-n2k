@@ -144,6 +144,16 @@ pub fn fast_packet_frames_unpadded(id: u32, sequence: u8, payload: &[u8]) -> Vec
     frames
 }
 
+/// The frames of `payload` with the continuations in reverse order after the first
+/// frame: a receiver must still deliver the message. The payload needs at least two
+/// continuations.
+pub fn fast_packet_frames_reordered(id: u32, sequence: u8, payload: &[u8]) -> Vec<Frame> {
+    let mut frames = fast_packet_frames(id, sequence, payload);
+    assert!(frames.len() >= 3);
+    frames[1..].reverse();
+    frames
+}
+
 /// The frames of `payload` with the first one cut after its two header bytes: it
 /// announces a size it does not carry. A receiver must deliver nothing.
 pub fn fast_packet_frames_truncated_first(id: u32, sequence: u8, payload: &[u8]) -> Vec<Frame> {
@@ -349,6 +359,16 @@ mod tests {
                 .data,
             [0x01, 6, 7]
         );
+    }
+
+    #[test]
+    fn reordered_frames_keep_the_first_and_reverse_the_continuations() {
+        let payload: Vec<u8> = (0u8..26).collect();
+        let indices: Vec<u8> = fast_packet_frames_reordered(ID, 2, &payload)
+            .iter()
+            .map(|f| f.data[0] & 0x1F)
+            .collect();
+        assert_eq!(indices, [0, 3, 2, 1]);
     }
 
     #[test]

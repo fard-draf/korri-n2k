@@ -1,6 +1,7 @@
-//! Claims `DUT_ADDRESS`, then reassembles the four Fast Packet messages the host injects from
+//! Claims `DUT_ADDRESS`, then reassembles the five Fast Packet messages the host injects from
 //! `INJECTOR_ADDRESS`: one whose last frame holds exactly its bytes (DLC 7), one whose first
-//! frame is cut after its header, one whose last frame is a byte short, and a padded one.
+//! frame is cut after its header, one whose last frame is a byte short, a padded one, and one
+//! whose continuations come in reverse order.
 //! Exit 0 when the application receives `EDGE_DELIVERED` intact and nothing else, in order;
 //! 1 on a message that must have been dropped, a corrupt one, or at the deadline.
 #![no_std]

@@ -93,10 +93,10 @@ pub fn injected_payload(index: u8) -> [u8; PAYLOAD_LEN] {
     core::array::from_fn(|k| (index as usize * 37 + k * 11 + 1) as u8)
 }
 
-/// `rx_fast_packet_edge`: the host injects four messages (`injected_payload` 0 to 3) and
-/// only these two reach the application. The others are cut short and must vanish.
+/// `rx_fast_packet_edge`: the host injects five messages (`injected_payload` 0 to 4) and
+/// only these three reach the application. The two cut short (1 and 2) must vanish.
 /// Keep in step with `injections` in `../host/src/scenario.rs`.
-pub const EDGE_DELIVERED: [u8; 2] = [0, 3];
+pub const EDGE_DELIVERED: [u8; 3] = [0, 3, 4];
 
 /// Reassembles the frames of `INJECTOR_ADDRESS` with the library and ends the session:
 /// exit 0 when the messages it delivers are `injected_payload(i)` for each `i` of

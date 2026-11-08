@@ -37,6 +37,8 @@ pub enum Shape {
     TruncatedFirst,
     /// The last frame is one byte short. Must not be delivered.
     ShortLastTruncated,
+    /// The continuations follow the first frame in reverse order.
+    Reordered,
 }
 
 /// The messages injected for `name`, in order, as (index of `injected_payload`, shape).
@@ -49,6 +51,7 @@ pub fn injections(name: &str) -> Vec<(u8, Shape)> {
             (1, Shape::TruncatedFirst),
             (2, Shape::ShortLastTruncated),
             (3, Shape::Padded),
+            (4, Shape::Reordered),
         ],
         _ => (0..MESSAGE_COUNT as u8)
             .map(|i| (i, Shape::Padded))
@@ -66,6 +69,7 @@ fn frames_of(shape: Shape, id: u32, index: u8) -> Vec<Frame> {
             oracle::fast_packet_frames_truncated_first(id, index % 8, &payload)
         }
         Shape::ShortLastTruncated => oracle::fast_packet_frames_short_last(id, index % 8, &payload),
+        Shape::Reordered => oracle::fast_packet_frames_reordered(id, index % 8, &payload),
     }
 }
 
@@ -208,10 +212,10 @@ mod tests {
         assert_eq!(nominal.len(), MESSAGE_COUNT);
         assert!(nominal.iter().all(|&(_, shape)| shape == Shape::Padded));
 
-        // Indices 0 and 3 are delivered, 1 and 2 are not: `EDGE_DELIVERED` = [0, 3].
+        // Indices 0, 3 and 4 are delivered, 1 and 2 are not: `EDGE_DELIVERED` = [0, 3, 4].
         let edge = injections("rx_fast_packet_edge");
         let indices: Vec<u8> = edge.iter().map(|&(i, _)| i).collect();
-        assert_eq!(indices, [0, 1, 2, 3]);
+        assert_eq!(indices, [0, 1, 2, 3, 4]);
         // A distinct sequence counter each: no message restarts another.
         assert!(indices.iter().all(|&i| i < 8));
     }
@@ -230,5 +234,6 @@ mod tests {
         assert_eq!(dlc(Shape::TruncatedFirst, 1), [2, 8, 8, 8]);
         assert_eq!(dlc(Shape::ShortLastTruncated, 2), [8, 8, 8, 6]);
         assert_eq!(dlc(Shape::Padded, 3), [8, 8, 8, 8]);
+        assert_eq!(dlc(Shape::Reordered, 4), [8, 8, 8, 8]);
     }
 }
