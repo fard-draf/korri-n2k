@@ -280,10 +280,24 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
             }
 
             // A payload of six bytes or less rides entirely in this frame, so there
-            // is no continuation to wait for. Deliver it without touching the
-            // session pool: canboat declares such Fast Packets (130824 announces two
-            // bytes) and a live bus sends them at rate.
+            // is no continuation to wait for. Deliver it without taking a slot
+            // from the session pool: canboat declares such Fast Packets (130824
+            // announces two bytes) and a live bus sends them at rate. It still
+            // replaces a message of the same key left open: the sender started
+            // over, so the continuations of the old one must find nothing.
             if expected_size <= FIRST_FRAME_PAYLOAD {
+                if let Some(stale) = self.sessions.iter_mut().find(|s| {
+                    s.state == SessionState::InProgress
+                        && s.source_address == source_address
+                        && s.destination == destination
+                        && s.pgn == pgn
+                        && s.sequence_id == sequence_id
+                }) {
+                    if stale.is_expired(now_ms) {
+                        self.expired_sessions += 1;
+                    }
+                    stale.reset();
+                }
                 let mut payload = [0; MAX_FAST_PACKET_PAYLOAD];
                 payload[..expected_size].copy_from_slice(&data[2..2 + expected_size]);
                 return ProcessResult::MessageComplete(CompletedMessage {

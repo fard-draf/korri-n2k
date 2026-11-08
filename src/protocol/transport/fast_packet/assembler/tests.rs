@@ -1178,3 +1178,56 @@ fn missing_continuation_expires_after_the_timeout() {
     );
     assert_eq!(assembler.expired_sessions(), 1);
 }
+
+//==================================================================================Short replaces long
+
+#[test]
+/// AUD-011: a short message with the key of an open long one replaces it. The old
+/// continuation is ignored and the slot is free at once, though the short message
+/// itself never took a slot.
+fn short_first_frame_invalidates_the_session_of_its_key() {
+    let mut assembler = FastPacketAssembler::<1>::with_pool(&[129540]);
+    let id = can_id(129540, 42);
+
+    assert_eq!(
+        assembler.process_frame(0, id, &[0x60, 10, 1, 2, 3, 4, 5, 6]),
+        ProcessResult::FragmentConsumed
+    );
+    assert_eq!(
+        assembler.process_frame(1, id, &[0x60, 3, 0xA1, 0xA2, 0xA3]),
+        completed(&[0xA1, 0xA2, 0xA3])
+    );
+    assert_eq!(assembler.sessions[0].state, SessionState::Inactive);
+
+    // The old message's continuation has nothing to join.
+    assert_eq!(
+        assembler.process_frame(2, id, &[0x61, 7, 8, 9, 10]),
+        ProcessResult::Ignored
+    );
+    assert_eq!(assembler.lost_fragments(), 1);
+
+    // The only slot is free for a message of another key right away.
+    assert_eq!(
+        assembler.process_frame(2, can_id(129540, 43), &[0x80, 10, 1, 2, 3, 4, 5, 6]),
+        ProcessResult::FragmentConsumed
+    );
+    assert_eq!(assembler.pool_exhausted(), 0);
+}
+
+#[test]
+/// A short message is delivered with every slot busy, and leaves the others alone.
+fn short_first_frame_is_accepted_with_a_full_pool_and_keeps_other_sessions() {
+    let mut assembler = FastPacketAssembler::<1>::with_pool(&[129540]);
+
+    assembler.process_frame(0, can_id(129540, 42), &[0x60, 10, 1, 2, 3, 4, 5, 6]);
+    // Another key: the pool is full, the short message does not need a slot.
+    assert_eq!(
+        assembler.process_frame(1, can_id(129540, 43), &[0x60, 3, 0xA1, 0xA2, 0xA3]),
+        completed(&[0xA1, 0xA2, 0xA3])
+    );
+    assert_eq!(assembler.pool_exhausted(), 0);
+    assert_eq!(
+        assembler.process_frame(2, can_id(129540, 42), &[0x61, 7, 8, 9, 10]),
+        completed(&TEN_BYTES)
+    );
+}

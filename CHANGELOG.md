@@ -224,6 +224,12 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- `FastPacketAssembler`: a message of six bytes or less now drops the open
+  session of the same key (source, PGN, destination, sequence ID). The short
+  message was delivered at once and left the long one open, so its old
+  continuations still completed it after its replacement and its slot stayed
+  taken until the timeout, which a pool of one turned into a refused message.
+  The short message still takes no slot and is accepted with the pool full.
 - The generator treated CANboat's `Fallback` entries as real messages. A
   fallback is a catch-all for a whole PGN range and takes the number of the
   first PGN of that range, so 59392 (ISO Acknowledgement) was generated twice
