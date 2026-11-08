@@ -21,6 +21,11 @@ fn can_id(pgn: u32, source: u8) -> CanId {
     CanId((6 << 26) | (pgn << 8) | source as u32)
 }
 
+/// Priority 6 identifier of the PDU1 `pgn` sent by `source` to `destination`.
+fn can_id_to(pgn: u32, source: u8, destination: u8) -> CanId {
+    CanId((6 << 26) | ((pgn | destination as u32) << 8) | source as u32)
+}
+
 #[test]
 /// Rebuild a complete message from three valid fragments.
 fn test_full_fast_packet_reassembly() {
@@ -53,6 +58,7 @@ fn test_full_fast_packet_reassembly() {
     let expected_message = CompletedMessage {
         payload: expected_payload_array,
         len: 15,
+        destination: None,
     };
 
     assert_eq!(result, ProcessResult::MessageComplete(expected_message));
@@ -104,6 +110,7 @@ fn test_multiple_concurrent_sessions() {
     let expected_a = CompletedMessage {
         payload: payload_a,
         len: 10,
+        destination: None,
     };
     assert_eq!(
         assembler.process_frame(fake_timer_ms, can_id(pgn, source_a), &frame_a1),
@@ -116,6 +123,7 @@ fn test_multiple_concurrent_sessions() {
     let expected_b = CompletedMessage {
         payload: payload_b,
         len: 9,
+        destination: None,
     };
     assert_eq!(
         assembler.process_frame(fake_timer_ms, can_id(pgn, source_b), &frame_b1),
@@ -153,6 +161,7 @@ fn test_interleaved_sequences_same_source() {
     let expected_b = CompletedMessage {
         payload: payload_b,
         len: 9,
+        destination: None,
     };
     assert_eq!(
         assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_b1),
@@ -166,6 +175,7 @@ fn test_interleaved_sequences_same_source() {
     let expected_a = CompletedMessage {
         payload: payload_a,
         len: 10,
+        destination: None,
     };
     assert_eq!(
         assembler.process_frame(fake_timer_ms, can_id(pgn, source), &frame_a1),
@@ -199,7 +209,11 @@ fn test_reassembly_unaffected_by_uptime() {
 
         assert_eq!(
             assembler.process_frame(now_ms, can_id(pgn, source), &frame1),
-            ProcessResult::MessageComplete(CompletedMessage { payload, len: 10 }),
+            ProcessResult::MessageComplete(CompletedMessage {
+                payload,
+                len: 10,
+                destination: None
+            }),
             "message not reassembled at now_ms={now_ms}"
         );
     }
@@ -368,7 +382,8 @@ fn test_same_source_same_sequence_different_pgn() {
         assembler.process_frame(now, can_id(pgn_a, source), &a1),
         ProcessResult::MessageComplete(CompletedMessage {
             payload: payload_a,
-            len: 10
+            len: 10,
+            destination: None
         })
     );
 
@@ -379,7 +394,8 @@ fn test_same_source_same_sequence_different_pgn() {
         assembler.process_frame(now, can_id(pgn_b, source), &b1),
         ProcessResult::MessageComplete(CompletedMessage {
             payload: payload_b,
-            len: 9
+            len: 9,
+            destination: None
         })
     );
 }
@@ -589,6 +605,7 @@ fn test_payload_fitting_in_the_first_frame_completes_at_once() {
             ProcessResult::MessageComplete(CompletedMessage {
                 payload: expected,
                 len: size,
+                destination: None,
             }),
             "a {size}-byte payload must be delivered on its first frame"
         );
@@ -623,6 +640,7 @@ fn test_seven_byte_payload_completes_on_the_second_frame() {
         ProcessResult::MessageComplete(CompletedMessage {
             payload: expected,
             len: 7,
+            destination: None,
         })
     );
     assert_eq!(assembler.rejected_frames(), 0);
@@ -659,12 +677,16 @@ fn frames_of_20_bytes(sequence_id: u8, first_byte: u8) -> [[u8; 8]; 3] {
     ]
 }
 
-fn completed_20_bytes(first_byte: u8) -> ProcessResult {
+fn completed_20_bytes(first_byte: u8, destination: Option<u8>) -> ProcessResult {
     let mut payload = [0; MAX_FAST_PACKET_PAYLOAD];
     for (i, byte) in payload[..20].iter_mut().enumerate() {
         *byte = first_byte + i as u8;
     }
-    ProcessResult::MessageComplete(CompletedMessage { payload, len: 20 })
+    ProcessResult::MessageComplete(CompletedMessage {
+        payload,
+        len: 20,
+        destination,
+    })
 }
 
 #[test]
@@ -693,7 +715,7 @@ fn restarted_first_frame_replaces_stale_session() {
     );
     assert_eq!(
         assembler.process_frame(40, can_id(129029, 10), &frames[2]),
-        completed_20_bytes(1)
+        completed_20_bytes(1, None)
     );
     assert_eq!(assembler.lost_fragments(), 0);
     assert_eq!(assembler.expired_sessions(), 0);
@@ -715,11 +737,11 @@ fn interleaved_messages_of_one_pgn_from_one_source_both_complete() {
     }
     assert_eq!(
         assembler.process_frame(0, can_id(130822, 10), &a[2]),
-        completed_20_bytes(1)
+        completed_20_bytes(1, None)
     );
     assert_eq!(
         assembler.process_frame(0, can_id(130822, 10), &b[2]),
-        completed_20_bytes(101)
+        completed_20_bytes(101, None)
     );
 }
 
@@ -757,6 +779,7 @@ fn completed(payload: &[u8]) -> ProcessResult {
     ProcessResult::MessageComplete(CompletedMessage {
         payload: buffer,
         len: payload.len(),
+        destination: None,
     })
 }
 
@@ -913,4 +936,57 @@ fn frames_of_no_bytes_or_more_than_eight_are_rejected() {
         assembler.process_frame(2, id, &[1, 7, 8, 9, 10, 0xFF, 0xFF, 0xFF]),
         completed(&TEN_BYTES)
     );
+}
+
+//==================================================================================Destination in the key
+
+#[test]
+/// Two addressed messages of one PGN, from one source with one sequence ID, to two
+/// destinations at once, interleaved frame by frame: each is delivered intact.
+fn addressed_messages_to_two_destinations_do_not_share_a_session() {
+    let mut assembler = FastPacketAssembler::with_pgns(&[126208]);
+    let to_10 = can_id_to(126208, 90, 10);
+    let to_11 = can_id_to(126208, 90, 11);
+    let for_10 = frames_of_20_bytes(3, 1);
+    let for_11 = frames_of_20_bytes(3, 101);
+
+    for index in 0..2 {
+        assert_eq!(
+            assembler.process_frame(0, to_10, &for_10[index]),
+            ProcessResult::FragmentConsumed
+        );
+        assert_eq!(
+            assembler.process_frame(0, to_11, &for_11[index]),
+            ProcessResult::FragmentConsumed
+        );
+    }
+    assert_eq!(
+        assembler.process_frame(0, to_10, &for_10[2]),
+        completed_20_bytes(1, Some(10))
+    );
+    assert_eq!(
+        assembler.process_frame(0, to_11, &for_11[2]),
+        completed_20_bytes(101, Some(11))
+    );
+    assert_eq!(assembler.lost_fragments(), 0);
+}
+
+#[test]
+/// A PDU2 message has no destination; a PDU1 one sent to the global address keeps it.
+fn destination_is_none_for_pdu2_and_the_address_for_pdu1() {
+    let frames = frames_of_20_bytes(0, 1);
+    let mut assembler = FastPacketAssembler::with_pgns(&[126208, 129029]);
+
+    for (id, destination) in [
+        (can_id(129029, 10), None),
+        (can_id_to(126208, 10, 255), Some(255)),
+        (can_id_to(126208, 10, 0), Some(0)),
+    ] {
+        assembler.process_frame(0, id, &frames[0]);
+        assembler.process_frame(0, id, &frames[1]);
+        assert_eq!(
+            assembler.process_frame(0, id, &frames[2]),
+            completed_20_bytes(1, destination)
+        );
+    }
 }

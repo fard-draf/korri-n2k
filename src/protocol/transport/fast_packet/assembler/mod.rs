@@ -36,12 +36,20 @@ pub enum ProcessResult {
 
 /// Safe container returning a reassembled message without exposing
 /// the assembler's internal buffer.
+///
+/// `#[non_exhaustive]`: only the assembler builds one, and metadata may be added.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CompletedMessage {
     /// Reassembled payload.
     pub payload: [u8; MAX_FAST_PACKET_PAYLOAD],
     /// Effective message length (number of valid bytes).
     pub len: usize,
+    /// Destination address carried by the identifier of an addressed PGN (PDU1,
+    /// such as 126208, 126464 and 126720); `None` for a PDU2 PGN, which has none.
+    /// `None` and `Some(255)` (PDU1 sent to the global address) both mean "for
+    /// everybody"; compare with your own address only on `Some(address)` below 255.
+    pub destination: Option<u8>,
 }
 
 /// Possible states for a reassembly session.
@@ -56,6 +64,7 @@ enum SessionState {
 struct FastPacketSession {
     state: SessionState,
     source_address: u8,
+    destination: Option<u8>,
     pgn: u32,
     sequence_id: u8,
     buffer: [u8; MAX_FAST_PACKET_PAYLOAD],
@@ -71,6 +80,7 @@ impl FastPacketSession {
         Self {
             state: SessionState::Inactive,
             source_address: 0,
+            destination: None,
             pgn: 0,
             sequence_id: 0,
             buffer: [0; MAX_FAST_PACKET_PAYLOAD],
@@ -105,14 +115,15 @@ impl FastPacketSession {
 /// Main assembler: owns a fixed pool of reusable sessions, `SESSIONS` of them
 /// (4 by default; `with_pool` takes another size). Each one holds a 223-byte buffer.
 ///
-/// A session is keyed by `(source address, PGN, sequence ID)`, so a sender can
-/// interleave messages of one PGN. A first frame with the key of a session
-/// already open restarts it.
+/// A session is keyed by `(source address, PGN, destination, sequence ID)`, the
+/// destination being the one of the identifier (`None` for a PDU2 PGN). A sender
+/// can interleave messages of one PGN, and addressed PGNs (126208, 126464, 126720)
+/// it sends to two devices at once stay apart. A first frame with the key of a
+/// session already open restarts it.
 ///
 /// Limits: the messages a source aborts, each with a different sequence ID, hold
 /// one slot apiece until `SESSION_TIMEOUT_MS` has passed, and a full pool refuses
-/// the next one. The destination is not part of the key, so addressed PGNs
-/// (126208, 126464, 126720) sent by one source to two devices at once share it.
+/// the next one.
 #[derive(Debug, Copy, Clone)]
 pub struct FastPacketAssembler<const SESSIONS: usize = DEFAULT_SESSIONS> {
     sessions: [FastPacketSession; SESSIONS],
@@ -215,8 +226,8 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     //==================================================================================Process Functions
     /// Process a CAN frame that may belong to a Fast Packet session.
     ///
-    /// * `id` – identifier of the received frame: its PGN and source address
-    ///   (part of the session key, with the sequence ID)
+    /// * `id` – identifier of the received frame: its PGN, source address and
+    ///   destination (the session key, with the sequence ID)
     /// * `data` – the bytes the frame carries, as many as its DLC says, no more
     ///   (`&frame.data[..frame.len]`). Do not pad: the length is how a frame that
     ///   lost its tail is told from a short last frame.
@@ -231,6 +242,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     pub fn process_frame(&mut self, now_ms: u64, id: CanId, data: &[u8]) -> ProcessResult {
         let pgn = id.pgn();
         let source_address = id.source_address();
+        let destination = id.destination();
         if !self.handles(pgn) {
             self.unknown_pgn += 1;
             return ProcessResult::Ignored;
@@ -267,6 +279,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 return ProcessResult::MessageComplete(CompletedMessage {
                     payload,
                     len: expected_size,
+                    destination,
                 });
             }
 
@@ -278,6 +291,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 .position(|s| {
                     s.state == SessionState::InProgress
                         && s.source_address == source_address
+                        && s.destination == destination
                         && s.pgn == pgn
                         && s.sequence_id == sequence_id
                 })
@@ -297,6 +311,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 // Initialize the session.
                 session.state = SessionState::InProgress;
                 session.source_address = source_address;
+                session.destination = destination;
                 session.expected_size = expected_size;
                 session.sequence_id = sequence_id;
                 session.last_frame_index = 0;
@@ -318,6 +333,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 s.state == SessionState::InProgress
                     && s.pgn == pgn
                     && s.source_address == source_address
+                    && s.destination == destination
                     && s.sequence_id == sequence_id
                     && !s.is_expired(now_ms)
             }) {
@@ -355,6 +371,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                     let completed_message = CompletedMessage {
                         payload: payload_buffer,
                         len: payload_len,
+                        destination: session.destination,
                     };
 
                     // Release the session for future messages.

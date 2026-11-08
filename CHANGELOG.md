@@ -135,6 +135,15 @@ instead of rejected.
   frame shorter than it announces and a frame of 0 or more than 8 bytes;
   `lost_fragments` also counts a continuation shorter than what the message
   still needs, which drops its session like an out-of-sequence one.
+- **BREAKING**: the destination joins the session key of `FastPacketAssembler`:
+  `(source, PGN, destination, sequence ID)`. A source sending an addressed PGN
+  (126208, 126464, 126720) to two devices at once, with the same sequence ID,
+  used to have the two messages share one session, so one restarted the other
+  and at best a message was lost. `CompletedMessage` gains
+  `destination: Option<u8>`, `Some(address)` for a PDU1 PGN (the address of the
+  identifier, `Some(255)` for the global address) and `None` for a PDU2 PGN.
+  `None` and `Some(255)` both mean "for everybody". `CompletedMessage` is now
+  `#[non_exhaustive]`: only the assembler builds it, so match it with `..`.
 - **BREAKING**: `canboat.json` is CANboat v9.1.0. Every generated type follows
   it; the entries below are the ones a caller is likely to hit.
 - **BREAKING**: one-bit yes/no fields use `YesNo1bit` instead of `YesNo`. In
