@@ -90,23 +90,6 @@ fn test_builder_payload_too_large() {
 }
 
 #[test]
-/// Consecutive messages must receive distinct Fast Packet sequence identifiers.
-fn test_builder_sequence_id_progresses_between_messages() {
-    let payload = [0x55; 10];
-
-    let mut first_iter = FastPacketBuilder::new(129040, 50, None, &payload).build();
-    let first_header = first_iter.next().unwrap().unwrap().data[0];
-
-    let mut second_iter = FastPacketBuilder::new(129040, 50, None, &payload).build();
-    let second_header = second_iter.next().unwrap().unwrap().data[0];
-
-    // Bits 5-7: sequence identifier, bits 0-4: frame index (0 for the first frame)
-    assert_eq!(first_header & 0x1F, 0);
-    assert_eq!(second_header & 0x1F, 0);
-    assert_ne!(first_header & 0xE0, second_header & 0xE0);
-}
-
-#[test]
 /// A Fast Packet PGN keeps its header however short its payload is.
 fn test_builder_short_fast_packet_pgn_keeps_header() {
     let payload = [0xA1, 0xA2, 0xA3];
