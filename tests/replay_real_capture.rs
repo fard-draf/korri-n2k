@@ -15,6 +15,9 @@ const MAGIC: &[u8] = b"KN2KCAP\x01";
 
 fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
     let r = match pgn {
+        59392 => Pgn59392::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
         59904 => Pgn59904::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
@@ -1001,9 +1004,6 @@ fn replay_real_backbone_capture() {
         // drift from the one it actually filters on.
         let slice: &[u8] = if assembler.handles(pgn) {
             fp_frames += 1;
-            if data.len() < 8 {
-                continue;
-            }
             match assembler.process_frame(ts_us / 1000, id, data) {
                 ProcessResult::MessageComplete(m) => {
                     completed += 1;
@@ -1035,9 +1035,7 @@ fn replay_real_backbone_capture() {
     let total_unknown: u64 = unknown.values().sum();
 
     println!("frames {frames} | single {single} | fast-packet {fp_frames} -> {completed} messages");
-    println!(
-        "decoded OK {total_ok} | errors {total_err} | PGN absent from manifest {total_unknown}"
-    );
+    println!("decoded OK {total_ok} | errors {total_err} | no decoder in `decode` {total_unknown}");
     println!();
     println!("--- failures by PGN");
     for (pgn, kinds) in &errs {
@@ -1049,7 +1047,7 @@ fn replay_real_backbone_capture() {
         }
     }
     println!();
-    println!("--- PGNs seen but absent from the manifest");
+    println!("--- PGNs `decode` has no arm for");
     for (pgn, n) in &unknown {
         println!("  {pgn:>6}  {n:>7}");
     }
