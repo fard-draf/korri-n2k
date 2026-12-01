@@ -50,99 +50,66 @@ pub struct FastPacketBuilder<'a> {
 
 /// Lazy iterator returning frames one by one as they are encoded.
 pub struct FrameIterator<'a> {
-    builder: FastPacketBuilder<'a>,
+    payload: &'a [u8],
+    cursor: Option<Result<FrameCursor, CanIdBuildError>>,
+}
+
+impl Iterator for FrameIterator<'_> {
+    type Item = Result<CanFrame, CanIdBuildError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Ok(cursor) = self.cursor.as_mut()? {
+            return cursor.next(self.payload).map(Ok);
+        }
+        // Report a bad payload or identifier just once.
+        self.cursor.take().and_then(Result::err).map(Err)
+    }
+}
+
+/// The framing state borrows nothing; the runner can own the command buffer.
+/// Each call uses the same payload slice that was checked by the builder.
+pub(crate) struct FrameCursor {
+    id: CanId,
+    sequence_id: u8,
+    fast: bool,
     frame_index: u8,
     bytes_sent: usize,
 }
 
-impl<'a> Iterator for FrameIterator<'a> {
-    type Item = Result<CanFrame, CanIdBuildError>;
+impl FrameCursor {
+    pub(crate) fn has_remaining(&self, len: usize) -> bool {
+        self.bytes_sent < len
+    }
 
-    fn next(&mut self) -> Option<Self::Item> {
-        // An empty payload has nothing to send: say so once instead of ending
-        // as if every frame had gone out.
-        if self.builder.payload.is_empty() {
-            if self.frame_index == 0 {
-                self.frame_index = 1;
-                return Some(Err(CanIdBuildError::EmptyPayload));
-            }
-            return None;
-        }
-        if self.bytes_sent >= self.builder.payload.len() {
+    pub(crate) fn next(&mut self, payload: &[u8]) -> Option<CanFrame> {
+        if !self.has_remaining(payload.len()) {
             return None;
         }
 
-        let mut id_builder = CanId::builder(self.builder.pgn, self.builder.source_address)
-            .with_priority(self.builder.priority);
-
-        if let Some(destination) = self.builder.destination {
-            id_builder = id_builder.to_destination(destination);
-        }
-
-        let id = match id_builder.build() {
-            Ok(id) => id,
-            Err(e) => {
-                self.bytes_sent = self.builder.payload.len();
-                return Some(Err(e));
-            }
-        };
-        let total_len = self.builder.payload.len();
-
-        if total_len > MAX_FAST_PACKET_PAYLOAD {
-            self.bytes_sent = total_len;
-            return Some(Err(CanIdBuildError::InvalidData));
-        }
-
+        let id = self.id;
+        let mut data = [0xFF; 8];
         // Not a Fast Packet PGN and ≤ 8 bytes: single-frame message.
-        if !self.builder.fast {
-            let mut data = [0xFF; 8];
-            data[..total_len].copy_from_slice(self.builder.payload);
-
-            self.bytes_sent = total_len;
-
-            return Some(Ok(CanFrame {
-                id,
-                data,
-                len: total_len,
-            }));
+        if !self.fast {
+            let len = payload.len();
+            data[..len].copy_from_slice(payload);
+            self.bytes_sent = len;
+            return Some(CanFrame { id, data, len });
         }
 
-        // Fast Packet case: segment the message.
-        let header = ((self.builder.sequence_id & 0x07) << 5) | (self.frame_index & 0x1F);
-        let frame = if self.bytes_sent == 0 {
-            // First frame: header + six data bytes.
-            let mut data = [0xFF; 8];
-            // Byte 0: sequence identifier.
-            data[0] = header;
-            // Byte 1: total useful payload length.
-            data[1] = self.builder.payload.len() as u8;
-            // Bytes 2-7: first six payload bytes.
-            let bytes_to_copy = 6.min(self.builder.payload.len());
-            data[2..2 + bytes_to_copy].copy_from_slice(&self.builder.payload[0..bytes_to_copy]);
-
-            self.bytes_sent += bytes_to_copy;
-
-            // Every Fast Packet frame goes out at DLC 8, unused bytes 0xFF, as
-            // other senders do: a receiver may drop a shorter one.
-            CanFrame { id, data, len: 8 }
+        data[0] = (self.sequence_id << 5) | self.frame_index;
+        let start = if self.frame_index == 0 {
+            data[1] = payload.len() as u8;
+            2
         } else {
-            let mut data = [0xFF; 8];
-            data[0] = header;
-
-            let remaining_bytes = self.builder.payload.len() - self.bytes_sent;
-            let bytes_to_copy = 7.min(remaining_bytes);
-            let payload_slice =
-                &self.builder.payload[self.bytes_sent..self.bytes_sent + bytes_to_copy];
-            data[1..1 + bytes_to_copy].copy_from_slice(payload_slice);
-
-            self.bytes_sent += bytes_to_copy;
-
-            CanFrame { id, data, len: 8 }
+            1
         };
+        let count = (8 - start).min(payload.len() - self.bytes_sent);
+        data[start..start + count].copy_from_slice(&payload[self.bytes_sent..][..count]);
+        self.bytes_sent += count;
+        self.frame_index += 1;
 
-        self.frame_index = self.frame_index.wrapping_add(1);
-
-        Some(Ok(frame))
+        // Every Fast Packet frame has DLC 8, including padding on the last.
+        Some(CanFrame { id, data, len: 8 })
     }
 }
 
@@ -187,10 +154,30 @@ impl<'a> FastPacketBuilder<'a> {
     /// Start the iteration; each call to `next` yields the next frame.
     pub fn build(self) -> FrameIterator<'a> {
         FrameIterator {
-            builder: self,
+            payload: self.payload,
+            cursor: Some(self.into_cursor()),
+        }
+    }
+
+    pub(crate) fn into_cursor(self) -> Result<FrameCursor, CanIdBuildError> {
+        if self.payload.is_empty() {
+            return Err(CanIdBuildError::EmptyPayload);
+        }
+        let mut id = CanId::builder(self.pgn, self.source_address).with_priority(self.priority);
+        if let Some(destination) = self.destination {
+            id = id.to_destination(destination);
+        }
+        let id = id.build()?;
+        if self.payload.len() > MAX_FAST_PACKET_PAYLOAD {
+            return Err(CanIdBuildError::InvalidData);
+        }
+        Ok(FrameCursor {
+            id,
+            sequence_id: self.sequence_id,
+            fast: self.fast,
             frame_index: 0,
             bytes_sent: 0,
-        }
+        })
     }
 }
 

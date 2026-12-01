@@ -105,9 +105,21 @@ where
         destination: Option<u8>,
         payload: &[u8],
     ) -> Result<(), SendPgnError<C::Error>> {
-        self.send_payload_at(0, pgn, priority, destination, payload, &mut |_| {})
-            .await
-            .map(|_| ())
+        let source = self.claimed_address().ok_or(SendPgnError::NotClaimed)?;
+        let frames = FastPacketBuilder::new(pgn, source, destination, payload)
+            .with_priority(priority)
+            .build();
+        for (index, frame) in frames.enumerate() {
+            let frame = frame.map_err(SendPgnError::Build)?;
+            if index > 0 {
+                self.timer.delay_ms(FAST_PACKET_INTER_FRAME_DELAY_MS).await;
+            }
+            self.can_bus
+                .send(&frame)
+                .await
+                .map_err(SendPgnError::Send)?;
+        }
+        Ok(())
     }
 }
 
@@ -238,6 +250,11 @@ where
         self.can_bus.send(frame).await
     }
 
+    #[cfg(any(feature = "embassy", feature = "tokio"))]
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.timer.now_ms()
+    }
+
     /// Wait for a frame, or for the absolute deadline `wake_at_ms`, whichever
     /// comes first. `None` waits on the bus alone.
     ///
@@ -246,71 +263,41 @@ where
         &mut self,
         wake_at_ms: Option<u64>,
     ) -> Result<Option<CanFrame>, C::Error> {
-        // Split the borrow: the receive future and the delay future hold
-        // different fields of `self` at the same time.
-        let Self { can_bus, timer, .. } = self;
-
-        // A deadline already in the past yields a zero delay, not a negative one.
         let remaining_ms =
-            wake_at_ms.map(|at| at.saturating_sub(timer.now_ms()).min(u32::MAX as u64) as u32);
+            wake_at_ms.map(|at| at.saturating_sub(self.timer.now_ms()).min(u32::MAX as u64) as u32);
+        self.recv_or_delay(remaining_ms, false).await
+    }
 
+    pub(crate) async fn recv_or_delay(
+        &mut self,
+        delay_ms: Option<u32>,
+        delay_first: bool,
+    ) -> Result<Option<CanFrame>, C::Error> {
+        // Split the borrow: RX and the delay hold different fields of `self`.
+        let Self { can_bus, timer, .. } = self;
         let recv = can_bus.recv();
         pin_mut!(recv);
 
         let deadline = async {
-            match remaining_ms {
-                Some(delay_ms) => timer.delay_ms(delay_ms).await,
-                // No deadline: only a frame can end this wait.
+            match delay_ms {
+                Some(0) => (),
+                Some(ms) => timer.delay_ms(ms).await,
                 None => pending::<()>().await,
             }
         };
         pin_mut!(deadline);
 
-        match select(recv, deadline).await {
-            Either::Left((frame, _)) => frame.map(Some),
-            Either::Right((_, _)) => Ok(None),
-        }
-    }
-
-    /// Send a payload from Controller Application `index`. Returns the frame
-    /// when the payload went out as exactly one frame, a short Fast Packet
-    /// included, so the runner can loop it back; `None` for several frames. `on_sent`
-    /// sees every frame once it reached the bus, Fast Packet fragments included.
-    pub(crate) async fn send_payload_at(
-        &mut self,
-        index: usize,
-        pgn: u32,
-        priority: u8,
-        destination: Option<u8>,
-        payload: &[u8],
-        on_sent: &mut impl FnMut(&CanFrame),
-    ) -> Result<Option<CanFrame>, SendPgnError<C::Error>> {
-        let Some(source_addr) = self.claimed_address_at(index) else {
-            return Err(SendPgnError::NotClaimed);
-        };
-        let builder =
-            FastPacketBuilder::new(pgn, source_addr, destination, payload).with_priority(priority);
-        let mut sent = 0usize;
-        let mut last = None;
-
-        for frame in builder.build() {
-            let frame = frame.map_err(SendPgnError::Build)?;
-
-            if sent > 0 {
-                self.timer.delay_ms(FAST_PACKET_INTER_FRAME_DELAY_MS).await;
+        if delay_first {
+            match select(deadline, recv).await {
+                Either::Left(_) => Ok(None),
+                Either::Right((frame, _)) => frame.map(Some),
             }
-
-            self.can_bus
-                .send(&frame)
-                .await
-                .map_err(SendPgnError::Send)?;
-            on_sent(&frame);
-
-            sent += 1;
-            last = Some(frame);
+        } else {
+            match select(recv, deadline).await {
+                Either::Left((frame, _)) => frame.map(Some),
+                Either::Right(_) => Ok(None),
+            }
         }
-
-        Ok(if sent == 1 { last } else { None })
     }
 }
 
