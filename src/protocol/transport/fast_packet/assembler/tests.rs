@@ -1232,6 +1232,64 @@ fn truncated_first_frame_invalidates_only_the_session_of_its_key() {
     }
 }
 
+#[test]
+fn impossible_first_frame_size_invalidates_only_the_session_of_its_key() {
+    let id = can_id_to(126208, 42, 10);
+    let other = can_id_to(126208, 42, 11);
+    let unmatched = can_id_to(126208, 42, 12);
+    let old = [0x60, 10, 1, 2, 3, 4, 5, 6];
+    let last = [0x61, 7, 8, 9, 10];
+
+    for size in [0, MAX_FAST_PACKET_PAYLOAD as u8 + 1] {
+        for now in [1, SESSION_TIMEOUT_MS + 1] {
+            let mut assembler = FastPacketAssembler::<2>::with_pool(&[126208]);
+            assert_eq!(
+                assembler.process_frame(0, id, &old),
+                ProcessResult::FragmentConsumed
+            );
+            assert_eq!(
+                assembler.process_frame(now - 1, other, &old),
+                ProcessResult::FragmentConsumed
+            );
+
+            let invalid = [0x60, size, 31, 32, 33, 34, 35, 36];
+            assert_eq!(
+                assembler.process_frame(now, unmatched, &invalid),
+                ProcessResult::Ignored
+            );
+            assert_eq!(assembler.expired_sessions(), 0);
+            assert_eq!(
+                assembler.process_frame(now, id, &invalid),
+                ProcessResult::Ignored
+            );
+            assert_eq!(assembler.rejected_frames(), 2);
+            assert_eq!(
+                assembler.expired_sessions(),
+                u32::from(now > SESSION_TIMEOUT_MS)
+            );
+            assert_eq!(assembler.lost_fragments(), 0);
+            assert_eq!(
+                assembler.process_frame(now, id, &last),
+                ProcessResult::Ignored
+            );
+            assert_eq!(assembler.lost_fragments(), 1);
+
+            assert_eq!(
+                assembler.process_frame(now, unmatched, &old),
+                ProcessResult::FragmentConsumed
+            );
+            assert_eq!(assembler.pool_exhausted(), 0);
+            let ProcessResult::MessageComplete(message) =
+                assembler.process_frame(now, other, &last)
+            else {
+                panic!("the other destination must still complete");
+            };
+            assert_eq!(&message.payload[..message.len], &TEN_BYTES);
+            assert_eq!(message.destination, Some(11));
+        }
+    }
+}
+
 //==================================================================================Short replaces long
 
 #[test]

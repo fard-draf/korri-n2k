@@ -123,7 +123,8 @@ impl FastPacketSession {
 /// destination being the one of the identifier (`None` for a PDU2 PGN). A sender
 /// can interleave messages of one PGN, and addressed PGNs (126208, 126464, 126720)
 /// it sends to two devices at once stay apart. A first frame with the key of a
-/// session already open replaces it, or drops it if the first frame is truncated.
+/// session already open replaces it, or drops it if the first frame is truncated
+/// or announces a size outside `1..=223`.
 /// The continuations that follow may arrive in any order, and the message completes
 /// when every frame of it has. A repeated continuation drops the session.
 ///
@@ -208,8 +209,8 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     /// Frames this assembler cannot take for Fast Packet: a first frame announcing
     /// a size of zero or one above `MAX_FAST_PACKET_PAYLOAD`, or carrying fewer
     /// bytes than its header or announced size requires, and a frame of no bytes
-    /// or of more than eight. A truncated first frame with a sequence byte also
-    /// drops the session of its key.
+    /// or of more than eight. A first frame that identifies a session but is
+    /// truncated or announces an impossible size drops only that session.
     pub fn rejected_frames(&self) -> u32 {
         self.rejected_frames
     }
@@ -278,14 +279,10 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
         if frame_index == 0 {
             // First frame: carries the total expected size, then up to six bytes.
             let expected_size = data.get(1).copied().unwrap_or(0) as usize;
-            if data.len() >= 2 && !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size) {
-                self.rejected_frames += 1;
-                return ProcessResult::Ignored;
-            }
-
+            let invalid = !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size)
+                || data.len() < 2 + expected_size.min(FIRST_FRAME_PAYLOAD);
             let matching_session = self.sessions.iter().position(matches_key);
-            let truncated = data.len() < 2 + expected_size.min(FIRST_FRAME_PAYLOAD);
-            if truncated || expected_size <= FIRST_FRAME_PAYLOAD {
+            if invalid || expected_size <= FIRST_FRAME_PAYLOAD {
                 // Neither needs a slot, but keeping an old session could mix its
                 // bytes with continuations of the new message.
                 if let Some(index) = matching_session {
@@ -295,7 +292,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                     }
                     stale.reset();
                 }
-                if truncated {
+                if invalid {
                     self.rejected_frames += 1;
                     return ProcessResult::Ignored;
                 }

@@ -224,9 +224,11 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
-- `FastPacketAssembler` drops an open session when a truncated first frame
-  identifies the same key. Previously, later continuations could complete a
-  message with bytes from both transmissions. Other sessions are unchanged.
+- `FastPacketAssembler` drops an open session when a first frame identifies
+  the same key but is truncated or announces an impossible size (0 or more
+  than 223 bytes). The frame counts as rejected and delivers nothing, so later
+  continuations cannot complete a message with bytes from both transmissions.
+  Other sessions are unchanged.
 - `FastPacketAssembler`: a message of six bytes or less now drops the open
   session of the same key (source, PGN, destination, sequence ID). The short
   message was delivered at once and left the long one open, so its old
