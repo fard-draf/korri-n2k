@@ -1179,6 +1179,59 @@ fn missing_continuation_expires_after_the_timeout() {
     assert_eq!(assembler.expired_sessions(), 1);
 }
 
+//==================================================================================Truncated first frame replaces long
+
+#[test]
+fn truncated_first_frame_invalidates_only_the_session_of_its_key() {
+    let id = can_id_to(126208, 42, 10);
+    let other = can_id_to(126208, 42, 11);
+    let old = frames_of_20_bytes(3, 1);
+    let next = frames_of_20_bytes(3, 31);
+    let unrelated = frames_of_20_bytes(3, 61);
+
+    for truncated in [&next[0][..1], &next[0][..2], &next[0][..7], &[0x60, 3, 31]] {
+        let mut assembler = FastPacketAssembler::<2>::with_pool(&[126208]);
+        assert_eq!(
+            assembler.process_frame(0, id, &old[0]),
+            ProcessResult::FragmentConsumed
+        );
+        assert_eq!(
+            assembler.process_frame(0, other, &unrelated[0]),
+            ProcessResult::FragmentConsumed
+        );
+        assert_eq!(
+            assembler.process_frame(1, id, truncated),
+            ProcessResult::Ignored
+        );
+        assert_eq!(assembler.rejected_frames(), 1);
+
+        let first = assembler.process_frame(2, id, &next[1]);
+        let last = assembler.process_frame(3, id, &next[2]);
+        assert!(
+            !matches!(last, ProcessResult::MessageComplete(_)),
+            "a truncated restart must not mix two messages"
+        );
+        assert_eq!(first, ProcessResult::Ignored);
+        assert_eq!(last, ProcessResult::Ignored);
+        assert_eq!(assembler.lost_fragments(), 2);
+
+        let new_id = can_id_to(126208, 42, 12);
+        assert_eq!(
+            assembler.process_frame(3, new_id, &next[0]),
+            ProcessResult::FragmentConsumed
+        );
+        assert_eq!(assembler.pool_exhausted(), 0);
+        assert_eq!(
+            assembler.process_frame(4, other, &unrelated[1]),
+            ProcessResult::FragmentConsumed
+        );
+        assert_eq!(
+            assembler.process_frame(5, other, &unrelated[2]),
+            completed_20_bytes(61, Some(11))
+        );
+    }
+}
+
 //==================================================================================Short replaces long
 
 #[test]

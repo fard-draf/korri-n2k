@@ -123,9 +123,9 @@ impl FastPacketSession {
 /// destination being the one of the identifier (`None` for a PDU2 PGN). A sender
 /// can interleave messages of one PGN, and addressed PGNs (126208, 126464, 126720)
 /// it sends to two devices at once stay apart. A first frame with the key of a
-/// session already open restarts it. The first frame opens the session; the
-/// continuations that follow may arrive in any order, and the message completes
-/// when every frame of it has. A repeated frame drops the session.
+/// session already open replaces it, or drops it if the first frame is truncated.
+/// The continuations that follow may arrive in any order, and the message completes
+/// when every frame of it has. A repeated continuation drops the session.
 ///
 /// Limits: the messages a source aborts, each with a different sequence ID, hold
 /// one slot apiece until `SESSION_TIMEOUT_MS` has passed, and a full pool refuses
@@ -191,8 +191,8 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     //==================================================================================Diagnostics
     //
     // All counters are cumulative and never reset. `rejected_frames` and
-    // `unknown_pgn` say the assembler was handed traffic it does not deal with; the
-    // other three say a message was lost and should stay at zero on a healthy bus.
+    // `unknown_pgn` describe invalid or unsupported input; the other three
+    // describe lost messages and should stay at zero on a healthy bus.
 
     /// Incomplete sessions reclaimed after going `SESSION_TIMEOUT_MS` without a
     /// new fragment. Each one is a message that will never be delivered.
@@ -207,9 +207,9 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
 
     /// Frames this assembler cannot take for Fast Packet: a first frame announcing
     /// a size of zero or one above `MAX_FAST_PACKET_PAYLOAD`, or carrying fewer
-    /// bytes than it announces (its DLC is shorter than `2 + min(size, 6)`), and a
-    /// frame of no bytes or of more than eight. Not a loss: no Fast Packet can
-    /// look like that, so the frame is not one this assembler handles.
+    /// bytes than its header or announced size requires, and a frame of no bytes
+    /// or of more than eight. A truncated first frame with a sequence byte also
+    /// drops the session of its key.
     pub fn rejected_frames(&self) -> u32 {
         self.rejected_frames
     }
@@ -267,36 +267,37 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
 
         let frame_index = data[0] & 0x1F;
         let sequence_id = (data[0] >> 5) & 0x07;
+        let matches_key = |s: &FastPacketSession| {
+            s.state == SessionState::InProgress
+                && s.source_address == source_address
+                && s.destination == destination
+                && s.pgn == pgn
+                && s.sequence_id == sequence_id
+        };
 
         if frame_index == 0 {
             // First frame: carries the total expected size, then up to six bytes.
             let expected_size = data.get(1).copied().unwrap_or(0) as usize;
-
-            if !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size)
-                || data.len() < 2 + expected_size.min(FIRST_FRAME_PAYLOAD)
-            {
+            if data.len() >= 2 && !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size) {
                 self.rejected_frames += 1;
                 return ProcessResult::Ignored;
             }
 
-            // A payload of six bytes or less rides entirely in this frame, so there
-            // is no continuation to wait for. Deliver it without taking a slot
-            // from the session pool: canboat declares such Fast Packets (130824
-            // announces two bytes) and a live bus sends them at rate. It still
-            // replaces a message of the same key left open: the sender started
-            // over, so the continuations of the old one must find nothing.
-            if expected_size <= FIRST_FRAME_PAYLOAD {
-                if let Some(stale) = self.sessions.iter_mut().find(|s| {
-                    s.state == SessionState::InProgress
-                        && s.source_address == source_address
-                        && s.destination == destination
-                        && s.pgn == pgn
-                        && s.sequence_id == sequence_id
-                }) {
+            let matching_session = self.sessions.iter().position(matches_key);
+            let truncated = data.len() < 2 + expected_size.min(FIRST_FRAME_PAYLOAD);
+            if truncated || expected_size <= FIRST_FRAME_PAYLOAD {
+                // Neither needs a slot, but keeping an old session could mix its
+                // bytes with continuations of the new message.
+                if let Some(index) = matching_session {
+                    let stale = &mut self.sessions[index];
                     if stale.is_expired(now_ms) {
                         self.expired_sessions += 1;
                     }
                     stale.reset();
+                }
+                if truncated {
+                    self.rejected_frames += 1;
+                    return ProcessResult::Ignored;
                 }
                 let mut payload = [0; MAX_FAST_PACKET_PAYLOAD];
                 payload[..expected_size].copy_from_slice(&data[2..2 + expected_size]);
@@ -309,16 +310,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
 
             // A first frame with the key of a session already open restarts that
             // session: the sender started the message over, or sent it twice.
-            let session_index = self
-                .sessions
-                .iter()
-                .position(|s| {
-                    s.state == SessionState::InProgress
-                        && s.source_address == source_address
-                        && s.destination == destination
-                        && s.pgn == pgn
-                        && s.sequence_id == sequence_id
-                })
+            let session_index = matching_session
                 .or_else(|| {
                     self.sessions
                         .iter()
@@ -352,14 +344,11 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
             }
         } else {
             // Continuation frame.
-            if let Some(session) = self.sessions.iter_mut().find(|s| {
-                s.state == SessionState::InProgress
-                    && s.pgn == pgn
-                    && s.source_address == source_address
-                    && s.destination == destination
-                    && s.sequence_id == sequence_id
-                    && !s.is_expired(now_ms)
-            }) {
+            if let Some(session) = self
+                .sessions
+                .iter_mut()
+                .find(|s| matches_key(s) && !s.is_expired(now_ms))
+            {
                 // The first frame fixed the frame count: an index past it, or one
                 // already stored (a duplicate), cannot belong to this message.
                 let frame = frame_index as usize;
