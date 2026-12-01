@@ -21,6 +21,7 @@ fn claiming(tx: CanFrame, address: u8, deadline_ms: u64) -> ClaimOutput {
         tx: Some(tx),
         status: ClaimStatus::Claiming(address),
         wake_at_ms: Some(deadline_ms),
+        event: None,
     }
 }
 
@@ -30,6 +31,7 @@ fn waiting_claim(address: u8, deadline_ms: u64) -> ClaimOutput {
         tx: None,
         status: ClaimStatus::Claiming(address),
         wake_at_ms: Some(deadline_ms),
+        event: None,
     }
 }
 
@@ -39,6 +41,7 @@ fn claimed(address: u8) -> ClaimOutput {
         tx: None,
         status: ClaimStatus::Claimed(address),
         wake_at_ms: None,
+        event: None,
     }
 }
 
@@ -48,6 +51,7 @@ fn defending(tx: CanFrame, address: u8) -> ClaimOutput {
         tx: Some(tx),
         status: ClaimStatus::Claimed(address),
         wake_at_ms: None,
+        event: None,
     }
 }
 
@@ -57,6 +61,7 @@ fn cannot_claim(tx: Option<CanFrame>, retry_at_ms: u64) -> ClaimOutput {
         tx,
         status: ClaimStatus::CannotClaim,
         wake_at_ms: Some(retry_at_ms),
+        event: None,
     }
 }
 
@@ -71,6 +76,7 @@ impl TestEngine<'_> {
         let sent = self.0.tx_sent(now_ms);
         ClaimOutput {
             tx: output.tx,
+            event: output.event,
             ..sent
         }
     }
@@ -880,6 +886,54 @@ fn test_continuous_requests_from_unclaimed_do_not_starve_the_first_claim() {
 }
 
 #[test]
+fn non_global_claim_does_not_affect_arbitration() {
+    let preferred = 42;
+    let strategy = AddressClaimStrategy::Fixed { preferred };
+    let my_name = IsoName::from_raw(2);
+    let mut engine = TestEngine(AddressClaimEngine::new(my_name, strategy).unwrap());
+    let my_claim = build_address_claim_frame(my_name, preferred);
+    let peer_claim = build_address_claim_frame(IsoName::from_raw(1), preferred);
+    let non_global_claim = CanFrame {
+        id: CanIdBuilder::new(CLAIM_PGN_60928, preferred)
+            .to_destination(7)
+            .with_priority(peer_claim.id.priority())
+            .build()
+            .unwrap(),
+        ..peer_claim
+    };
+    let deadline_ms = CLAIM_DELAY_MS as u64;
+
+    assert_eq!(
+        engine.poll(0, None),
+        claiming(my_claim, preferred, deadline_ms)
+    );
+    assert_eq!(
+        engine.poll(1, Some(&non_global_claim)),
+        waiting_claim(preferred, deadline_ms)
+    );
+    assert_eq!(engine.poll(deadline_ms, None), claimed(preferred));
+    assert_eq!(
+        engine.poll(deadline_ms + 1, Some(&non_global_claim)),
+        claimed(preferred)
+    );
+
+    let directed_request = build_request_frame(preferred, CLAIM_PGN_60928, REQUEST_PGN_LEN);
+    assert_eq!(
+        engine.poll(deadline_ms + 2, Some(&directed_request)),
+        defending(my_claim, preferred)
+    );
+
+    let now_ms = deadline_ms + 3;
+    assert_eq!(
+        engine.poll(now_ms, Some(&peer_claim)),
+        cannot_claim(
+            Some(build_address_claim_frame(my_name, NULL_ADDR_254)),
+            now_ms + CANNOT_CLAIM_RETRY_DELAY_MS as u64,
+        )
+    );
+}
+
+#[test]
 fn test_iso_request_while_claiming_resends_current_claim() {
     let my_preferred = ADDR_1;
     let my_strategy = AddressClaimStrategy::Arbitrary {
@@ -1528,12 +1582,17 @@ fn test_own_claim_echoed_back_has_no_effect() {
 
     // Echoed while claiming: no defence, no move, deadline untouched.
     assert_eq!(
-        engine.poll(STARTING_TIME + 1, Some(&own)),
+        engine.poll_local(STARTING_TIME + 1, &own),
         waiting_claim(ADDR_3, deadline_ms)
     );
     assert_eq!(engine.poll(deadline_ms, None), claimed(ADDR_3));
     // Echoed once held: still nothing.
-    assert_eq!(engine.poll(deadline_ms + 1, Some(&own)), claimed(ADDR_3));
+    assert_eq!(engine.poll_local(deadline_ms + 1, &own), claimed(ADDR_3));
+    let request = build_request_frame(GLOBAL, CLAIM_PGN_60928, REQUEST_PGN_LEN);
+    assert_eq!(
+        engine.poll_local(deadline_ms + 2, &request),
+        defending(own, ADDR_3)
+    );
 }
 
 /// Two local engines aiming at the same address, each frame delivered to the
@@ -1574,4 +1633,266 @@ fn test_sibling_engines_converge_through_loopback() {
     // The lower NAME keeps the preferred address, the other one moves on.
     assert_eq!(engines[1].poll(after, None), claimed(ADDR_3));
     assert_eq!(engines[0].poll(after, None), claimed(ADDR_3 + 1));
+}
+
+#[test]
+fn external_same_name_claim_at_deadline_prevents_acquisition() {
+    let name = IsoName::from_raw(42);
+    let mut engine =
+        AddressClaimEngine::new(name, AddressClaimStrategy::Fixed { preferred: 42 }).unwrap();
+    let own = engine.poll(0, None).tx.unwrap();
+    engine.tx_sent(0);
+
+    let at = u64::from(CLAIM_DELAY_MS);
+    let cannot = build_address_claim_frame(name, NULL_ADDR_254);
+    assert_eq!(engine.poll(at - 1, Some(&cannot)), waiting_claim(42, at));
+
+    let output = engine.poll(at, Some(&own));
+    let silent = ClaimOutput {
+        tx: None,
+        status: ClaimStatus::NameConflict,
+        wake_at_ms: None,
+        event: None,
+    };
+    assert_eq!(
+        output,
+        ClaimOutput {
+            event: Some(ClaimEvent::NameConflict),
+            ..silent
+        }
+    );
+    assert_eq!(engine.claimed_address(), None);
+    assert_eq!(engine.commanded(at + 1, 80), silent);
+    let request = build_request_frame(GLOBAL, CLAIM_PGN_60928, REQUEST_PGN_LEN);
+    assert_eq!(engine.poll(at + 10_000, Some(&request)), silent);
+}
+
+fn held_fixed() -> AddressClaimEngine<'static> {
+    let mut engine = AddressClaimEngine::new(
+        IsoName::from_raw(42),
+        AddressClaimStrategy::Fixed { preferred: 42 },
+    )
+    .unwrap();
+    engine.poll(0, None);
+    engine.tx_sent(0);
+    assert_eq!(engine.poll(250, None), claimed(42));
+    engine
+}
+
+#[test]
+fn claimed_same_name_signals_independently_of_rate_limited_defence() {
+    let mut engine = held_fixed();
+    let name = IsoName::from_raw(42);
+    let defence = build_address_claim_frame(name, 42);
+    let cannot = build_address_claim_frame(name, NULL_ADDR_254);
+    let duplicate = Some(ClaimEvent::NameConflict);
+
+    assert_eq!(engine.poll(251, Some(&cannot)), claimed(42));
+    // The identical frame came from the bus, not the local loopback.
+    assert_eq!(
+        engine.poll(252, Some(&defence)),
+        ClaimOutput {
+            event: duplicate,
+            ..defending(defence, 42)
+        }
+    );
+    assert_eq!(engine.tx_sent(300), claimed(42));
+    for (time, source) in [(301, 43), (548, 252), (549, 253)] {
+        let conflict = build_address_claim_frame(name, source);
+        assert_eq!(
+            engine.poll(time, Some(&conflict)),
+            ClaimOutput {
+                event: duplicate,
+                ..claimed(42)
+            }
+        );
+    }
+    assert_eq!(engine.poll(550, Some(&cannot)), claimed(42));
+    assert_eq!(
+        engine.poll(550, Some(&defence)),
+        ClaimOutput {
+            event: duplicate,
+            ..defending(defence, 42)
+        }
+    );
+    assert_eq!(engine.claimed_address(), Some(42));
+}
+
+#[test]
+fn commanded_address_confirms_once_without_restarting_or_queueing() {
+    let mut engine = held_fixed();
+    for address in [42, 252, 253, 254, 255] {
+        assert_eq!(engine.commanded(251, address), claimed(42));
+    }
+
+    let offer = engine.commanded(252, 251);
+    let frame = build_address_claim_frame(IsoName::from_raw(42), 251);
+    assert_eq!(
+        offer,
+        ClaimOutput {
+            tx: Some(frame),
+            wake_at_ms: None,
+            ..waiting_claim(251, 0)
+        }
+    );
+    assert_eq!(engine.tx_sent(300), waiting_claim(251, 550));
+    assert_eq!(engine.commanded(301, 251), waiting_claim(251, 550));
+    assert_eq!(engine.commanded(549, 80), waiting_claim(251, 550));
+    assert_eq!(
+        engine.commanded(550, 81),
+        ClaimOutput {
+            event: Some(ClaimEvent::CommandedAddressAcquired(251)),
+            ..claimed(251)
+        }
+    );
+    assert_eq!(engine.poll(551, None), claimed(251));
+    assert_eq!(engine.commanded(552, 251), claimed(251));
+}
+
+#[test]
+fn commanded_address_can_start_from_cannot_claim() {
+    let mut engine = AddressClaimEngine::new(
+        IsoName::from_raw(42),
+        AddressClaimStrategy::Fixed { preferred: 42 },
+    )
+    .unwrap();
+    engine.poll(0, None);
+    engine.tx_sent(0);
+    let loss = build_address_claim_frame(IsoName::from_raw(1), 42);
+    assert_eq!(engine.poll(1, Some(&loss)).status, ClaimStatus::CannotClaim);
+    let retry = engine.tx_sent(1);
+    assert_eq!(engine.commanded(2, 252), retry);
+    let attempt = engine.commanded(3, 0);
+    assert_eq!(attempt.status, ClaimStatus::Claiming(0));
+    assert_eq!(
+        attempt.tx,
+        Some(build_address_claim_frame(IsoName::from_raw(42), 0))
+    );
+    assert_eq!(attempt.event, None);
+    engine.tx_sent(3);
+    assert_eq!(
+        engine.poll(253, None),
+        ClaimOutput {
+            event: Some(ClaimEvent::CommandedAddressAcquired(0)),
+            ..claimed(0)
+        }
+    );
+}
+
+#[test]
+fn commanded_address_loss_at_deadline_returns_to_fixed_preference() {
+    let mut engine = held_fixed();
+    assert_eq!(engine.commanded(251, 80).event, None);
+    engine.tx_sent(251);
+    let loss = build_address_claim_frame(IsoName::from_raw(1), 80);
+    let fallback = engine.poll(501, Some(&loss));
+    assert_eq!(fallback.status, ClaimStatus::Claiming(42));
+    assert_eq!(
+        fallback.tx,
+        Some(build_address_claim_frame(IsoName::from_raw(42), 42))
+    );
+    assert_eq!(fallback.event, None);
+    engine.tx_sent(501);
+    assert_eq!(engine.poll(751, None), claimed(42));
+}
+
+#[test]
+fn commanded_address_loss_restarts_strategy_and_skips_lost_candidate() {
+    let local = IsoName::from_raw(42);
+    let mut engine = AddressClaimEngine::new(
+        local,
+        AddressClaimStrategy::SelfConfigurable {
+            addresses: &[42, 55, 80, 80, 90],
+        },
+    )
+    .unwrap();
+    let rival = |address| build_address_claim_frame(IsoName::from_raw(1), address);
+    engine.poll(0, None);
+    engine.tx_sent(0);
+    assert_eq!(
+        engine.poll(1, Some(&rival(42))).status,
+        ClaimStatus::Claiming(55)
+    );
+    engine.tx_sent(1);
+    assert_eq!(engine.poll(251, None), claimed(55));
+
+    assert_eq!(engine.commanded(252, 80).status, ClaimStatus::Claiming(80));
+    engine.tx_sent(252);
+    for (time, lost, next) in [(253, 80, 42), (254, 42, 55), (255, 55, 90)] {
+        let fallback = engine.poll(time, Some(&rival(lost)));
+        assert_eq!(fallback.status, ClaimStatus::Claiming(next));
+        assert_eq!(fallback.tx, Some(build_address_claim_frame(local, next)));
+        assert_eq!(fallback.event, None);
+        engine.tx_sent(time);
+    }
+    assert_eq!(engine.poll(505, None), claimed(90));
+}
+
+#[test]
+fn commanded_address_loss_skips_arbitrary_preference_and_wraps() {
+    let local = IsoName::from_raw(AAC_HIGH_NAME);
+    let preferred = address::MAX_CLAIMABLE;
+    let mut engine =
+        AddressClaimEngine::new(local, AddressClaimStrategy::Arbitrary { preferred }).unwrap();
+    let rival = build_address_claim_frame(IsoName::from_raw(AAC_LOW_NAME), preferred);
+
+    assert_eq!(
+        engine.poll(0, None).status,
+        ClaimStatus::Claiming(preferred)
+    );
+    engine.tx_sent(0);
+    assert_eq!(
+        engine.poll(1, Some(&rival)).status,
+        ClaimStatus::Claiming(0)
+    );
+    engine.tx_sent(1);
+    assert_eq!(engine.poll(251, None), claimed(0));
+
+    assert_eq!(
+        engine.commanded(252, preferred).status,
+        ClaimStatus::Claiming(preferred)
+    );
+    engine.tx_sent(252);
+    let fallback = engine.poll(502, Some(&rival));
+    assert_eq!(fallback.status, ClaimStatus::Claiming(0));
+    assert_eq!(fallback.tx, Some(build_address_claim_frame(local, 0)));
+    assert_eq!(fallback.event, None);
+    engine.tx_sent(502);
+    assert_eq!(engine.poll(752, None), claimed(0));
+}
+
+#[test]
+fn harmless_pending_sibling_claims_do_not_postpone_commanded_confirmation() {
+    let mut engine = held_fixed();
+    let claim = engine.commanded(251, 80).tx.unwrap();
+    engine.tx_sent(251);
+    let request = build_request_frame(GLOBAL, CLAIM_PGN_60928, REQUEST_PGN_LEN);
+    let pending = [
+        build_address_claim_frame(IsoName::from_raw(1), 81),
+        build_address_claim_frame(IsoName::from_raw(43), 80),
+    ];
+    assert_eq!(
+        engine.poll_with_loopback(501, Some(&request), true, pending.iter()),
+        ClaimOutput {
+            event: Some(ClaimEvent::CommandedAddressAcquired(80)),
+            ..defending(claim, 80)
+        }
+    );
+}
+
+#[test]
+fn commanded_address_confirmation_can_accompany_a_defence() {
+    let mut engine = held_fixed();
+    let claim = engine.commanded(251, 80).tx.unwrap();
+    engine.tx_sent(251);
+    let weaker = build_address_claim_frame(IsoName::from_raw(43), 80);
+
+    assert_eq!(
+        engine.poll(501, Some(&weaker)),
+        ClaimOutput {
+            event: Some(ClaimEvent::CommandedAddressAcquired(80)),
+            ..defending(claim, 80)
+        }
+    );
+    assert_eq!(engine.tx_sent(501), claimed(80));
 }

@@ -5,6 +5,8 @@ mod address_manager_test;
 #[cfg(all(feature = "embassy", not(feature = "tokio")))]
 mod address_supervisor_test;
 
+#[cfg(any(feature = "embassy", feature = "tokio"))]
+mod commanded_address_test;
 mod network_discovering_test;
 #[cfg(feature = "tokio")]
 mod supervisor_tokio_test;

@@ -87,6 +87,21 @@ Under `tokio` there are no `static`s: `AddressService::new(manager, 4, 8)` takes
 channel capacities (`0` opts out of a channel), and `parts.runner.drive()` is
 spawned with `tokio::spawn`. See the `address_claim` example.
 
+### Receive ISO Commanded Address (optional)
+
+Call `manager.with_commanded_address_rx()` before constructing the service.
+This accepts global BAM for PGN 65240 only, without `full-pgns`, and targets
+exactly one Controller Application by its full NAME. Leave it off on an
+untrusted bus: these commands are not authenticated.
+
+In either runtime, use `parts.runner.drive_with_claim_events(|index, event| ...)`
+to handle notifications. `index` follows controller construction order.
+`ClaimEvent::CommandedAddressAcquired(address)` is sent once after successful
+arbitration, never for receipt, a lost attempt or fallback. Hand it off to your
+application if it should persist the preference; the callback runs inline and
+must not block. `ClaimEvent::NameConflict` is separate: an already held address
+stays usable, while a pending claim becomes silent (`ClaimStatus::NameConflict`).
+
 ## Choosing your PGNs
 
 Only the PGNs listed in a manifest are compiled in:
@@ -178,8 +193,8 @@ Runnable examples (CI runs them): `quickstart`, `lookup_enum_usage`,
 STM32, ESP32 and SocketCAN: [korri-n2k-examples](https://github.com/fard-draf/korri-n2k-examples).
 
 Known gaps: Fast Packet is split automatically on TX but reassembled manually on
-RX (`FastPacketAssembler`); no ISO Transport Protocol or ISO Commanded Address;
-no random delay before a claim. See *Limits* in the crate root docs and [ROADMAP.md](ROADMAP.md). History: [CHANGELOG.md](CHANGELOG.md).
+RX (`FastPacketAssembler`); no general ISO Transport Protocol or Commanded
+Address transmission; no random delay before a claim. See *Limits* in the crate root docs and [ROADMAP.md](ROADMAP.md). History: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

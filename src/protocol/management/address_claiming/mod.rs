@@ -2,8 +2,7 @@
 //! emit PGN 60928, listen for conflicts, and fall back to alternative addresses when needed.
 use crate::error::ExtractionError;
 use crate::protocol::constants::addr_mgmt_pgns::{ADDR_CLAIM_ID_BASE, CLAIM_PGN_60928};
-use crate::protocol::constants::address::NULL_ADDR_254;
-use crate::protocol::constants::{addr_mgmt_pgns, address};
+use crate::protocol::constants::address::{self, NULL_ADDR_254};
 use crate::protocol::management::iso_name::IsoName;
 use crate::protocol::transport::can_frame::CanFrame;
 use crate::protocol::transport::can_id::CanId;
@@ -122,21 +121,19 @@ pub fn build_address_claim_frame(my_name: IsoName, address_to_claim: u8) -> CanF
 //==================================================================================TOOLS
 pub enum ClaimRelation {
     Unrelated,
-    OwnClaim,
+    /// An external claim carrying the local NAME, at any source other than 254.
+    SameName,
     WeWin,
     WeLose,
     PeerCannotClaim,
 }
 
-/// Classify claim relation between incoming frame and us.
+/// Classify a claim from the bus. Non-global claims are unrelated.
+/// The caller must distinguish local loopback from bus traffic.
 pub fn classify_claim(frame: &CanFrame, my_name: IsoName, local_address: u8) -> ClaimRelation {
-    if frame.id.pgn() != CLAIM_PGN_60928 {
+    let Ok(their_name) = extract_name_from_claim(frame) else {
         return ClaimRelation::Unrelated;
-    }
-    if frame.len != 8usize {
-        return ClaimRelation::Unrelated;
-    }
-    let their_name = IsoName::from_raw(u64::from_le_bytes(frame.data));
+    };
     #[cfg(feature = "defmt")]
     defmt::debug!(
         "Claim RX: SA={}, Their NAME={:#X}, My NAME={:#X}",
@@ -144,33 +141,23 @@ pub fn classify_claim(frame: &CanFrame, my_name: IsoName, local_address: u8) -> 
         their_name,
         my_name
     );
-    if their_name != my_name {
-        if frame.id.source_address() == NULL_ADDR_254 {
-            // PeerCannotClaim
-            return ClaimRelation::PeerCannotClaim;
-        }
-        if frame.id.source_address() == local_address {
-            // WeLoose
-            if their_name < my_name {
-                return ClaimRelation::WeLose;
-            }
-            // WeWin
-            if their_name > my_name {
-                return ClaimRelation::WeWin;
-            }
-        }
+    let source = frame.id.source_address();
+    if source == NULL_ADDR_254 {
+        ClaimRelation::PeerCannotClaim
+    } else if their_name == my_name {
+        ClaimRelation::SameName
+    } else if source != local_address {
+        ClaimRelation::Unrelated
+    } else if their_name < my_name {
+        ClaimRelation::WeLose
+    } else {
+        ClaimRelation::WeWin
     }
-    // OwnClaim
-    if their_name == my_name {
-        return ClaimRelation::OwnClaim;
-    }
-    // Everything else
-    ClaimRelation::Unrelated
 }
 
-/// Extracts the NAME from an Address Claim frame (PGN 60928).
+/// Extracts the NAME from a global Address Claim frame (PGN 60928).
 pub(super) fn extract_name_from_claim(frame: &CanFrame) -> Result<IsoName, ExtractionError> {
-    if frame.id.pgn() != addr_mgmt_pgns::CLAIM_PGN_60928 {
+    if frame.id.pgn() != CLAIM_PGN_60928 || frame.id.destination() != Some(address::GLOBAL) {
         return Err(ExtractionError::InvalidIncomingFrame);
     }
     if frame.len != 8usize {

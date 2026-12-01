@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{channel, Receiver, Sender};
 
 use crate::error::ClaimFault;
 use crate::infra::codec::traits::PgnData;
-use crate::protocol::management::address_claiming::engine::ClaimStatus;
+use crate::protocol::management::address_claiming::engine::{ClaimEvent, ClaimStatus};
 use crate::protocol::management::address_supervisor::{
     handle_command, AddressHandleError, AddressSupervisorRunError, ClaimedAddress,
     SupervisorCommand,
@@ -185,28 +185,39 @@ where
 {
     /// Own the single `select` of the supervisor: wait, poll the engines
     /// synchronously, execute, come back. No transition is ever cancelled.
-    pub async fn drive(mut self) -> Result<(), AddressSupervisorRunError<C::Error>> {
+    pub async fn drive(self) -> Result<(), AddressSupervisorRunError<C::Error>> {
+        self.drive_with_claim_events(|_, _| {}).await
+    }
+
+    /// Like [`Self::drive`], but calls `on_event` with the Controller Application
+    /// index and event after publishing its status. The callback must not block.
+    pub async fn drive_with_claim_events(
+        mut self,
+        mut on_event: impl FnMut(usize, ClaimEvent),
+    ) -> Result<(), AddressSupervisorRunError<C::Error>> {
         let mut rx: Option<CanFrame> = None;
-        // `rx` is a local emission looped back, not bus traffic.
-        let mut local = false;
+        let mut local = None;
         let mut loopback: [Option<CanFrame>; N] = [None; N];
         // Rotates so one busy Controller Application cannot starve the others.
         let mut next_command = 0usize;
 
         loop {
-            let outputs = self.manager.poll_all(rx.as_ref());
+            let outputs = self.manager.poll_all(rx.as_ref(), local, &loopback);
 
             // Published before the emission below: a lost address must stop
             // producers now, not after an `await` on a possibly slow bus.
-            for (claimed, output) in self.claimed.iter().zip(&outputs) {
+            for (index, (claimed, output)) in self.claimed.iter().zip(&outputs).enumerate() {
                 claimed.set(Some(output.status));
+                if let Some(event) = output.event {
+                    on_event(index, event);
+                }
             }
 
             // The engines saw it first; the application gets it too, unfiltered.
             // This `take` is also the "rx = None once consumed" the engine expects.
             // A loopback was already forwarded when it was sent.
             if let Some(frame) = rx.take() {
-                if !local {
+                if local.is_none() {
                     forward_frame(&mut self.frame_tx, frame);
                 }
             }
@@ -222,12 +233,16 @@ where
 
             // A sibling's claim reaches the engines before the bus is read
             // again, as the bus would have shown it to another device.
-            if let Some(frame) = loopback.iter_mut().find_map(Option::take) {
+            if let Some((index, frame)) = loopback
+                .iter_mut()
+                .enumerate()
+                .find_map(|(index, frame)| frame.take().map(|frame| (index, frame)))
+            {
                 rx = Some(frame);
-                local = true;
+                local = Some(index);
                 continue;
             }
-            local = false;
+            local = None;
 
             let mut command = None;
             let mut closed_channel = None;
@@ -270,7 +285,7 @@ where
                     forward_local(frame_tx, frame, N)
                 })
                 .await?;
-                local = rx.is_some();
+                local = rx.map(|_| index);
             }
         }
     }

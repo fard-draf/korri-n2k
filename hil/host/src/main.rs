@@ -5,6 +5,7 @@
 //! select a subset. Writes frames on the real bus: see `hil/README.md`.
 
 mod bus;
+mod commanded_address;
 mod hil_env;
 mod oracle;
 mod preflight;
@@ -28,20 +29,13 @@ fn main() -> ExitCode {
         }
     };
     let requested: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(unknown) = requested
-        .iter()
-        .find(|n| !scenario::SCENARIOS.contains(&n.as_str()))
-    {
-        eprintln!(
-            "unknown scenario {unknown}; known: {}",
-            scenario::SCENARIOS.join(", ")
-        );
-        return ExitCode::from(1);
-    }
-    let names: Vec<&str> = scenario::SCENARIOS
-        .into_iter()
-        .filter(|n| requested.is_empty() || requested.iter().any(|r| r == n))
-        .collect();
+    let names = match scenario::select(&requested) {
+        Ok(names) => names,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(1);
+        }
+    };
 
     if let Err(message) = preflight::check(&env.probe, &env.can) {
         return absent(&message);
@@ -53,7 +47,7 @@ fn main() -> ExitCode {
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| env.out.join("firmware-target"));
-    if let Err(message) = build_firmware(&target_dir) {
+    if let Err(message) = build_firmware(&target_dir, &names) {
         eprintln!("firmware build failed: {message}");
         return ExitCode::from(1);
     }
@@ -91,13 +85,18 @@ fn describe(result: &Result<(), String>) -> String {
     }
 }
 
-fn build_firmware(target_dir: &PathBuf) -> Result<(), String> {
+fn build_firmware(target_dir: &PathBuf, names: &[&str]) -> Result<(), String> {
     // Run from the firmware directory: its `.cargo/config.toml` (target, linker flags) and
     // `rust-toolchain.toml` are found from the working directory, not from `--manifest-path`.
-    let status = Command::new("cargo")
-        .args(["build", "--release", "--locked", "--bins", "--target-dir"])
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--release", "--locked", "--target-dir"])
         .arg(target_dir)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../firmware"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../firmware"));
+    for name in names {
+        cargo.args(["--bin", name]);
+    }
+    let status = cargo
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     if status.success() {

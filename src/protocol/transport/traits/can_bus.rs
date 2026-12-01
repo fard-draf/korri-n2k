@@ -27,6 +27,8 @@ pub trait CanBus {
     async fn send(&mut self, frame: &CanFrame) -> Result<(), Self::Error>;
 
     /// Retrieve the next available frame. Asynchronously waits until data arrives.
+    /// Do not return this bus instance's own transmit echoes: the address runner
+    /// supplies local loopback separately and treats received claims as external.
     ///
     /// An `Err` is terminal for the runner: see the trait documentation.
     ///

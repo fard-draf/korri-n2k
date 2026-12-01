@@ -8,9 +8,10 @@ Each `just hil` invocation selects one board as the device under test (DUT), fla
 checks the result twice: the firmware's own verdict and an oracle on the frames captured on
 `can0`. The two boards are tested in separate runs, not as a simultaneous transmitter/receiver pair.
 
-> **It transmits on the real bus.** The DUT claims address 90 and sends traffic, and the host
-> injects frames from address 91. Every other node on the bus sees them. Do not run it on a bus
-> that carries a vessel's equipment.
+> **It transmits on the real bus.** The DUT initially claims address 90, and the host
+> injects frames from address 91. The dedicated Commanded Address scenario also moves the
+> DUT and injects competing claims. Every other node sees this traffic. Use only the isolated
+> bench, never a bus that carries a vessel's equipment.
 
 ## Prerequisites
 
@@ -41,7 +42,7 @@ checks the result twice: the firmware's own verdict and an oracle on the frames 
 ```sh
 export KORRI_HIL_PROBE=<VID:PID:SERIAL>
 export DEFMT_LOG=info        # include informative firmware RTT logs
-just hil                    # every scenario
+just hil                    # the three default Fast Packet scenarios
 just hil tx_fast_packet     # one scenario
 just check                  # `just ci`, then `just hil`, before a PR
 ```
@@ -65,7 +66,7 @@ are rejected before preflight, even when the probe is not configured.
 
 ## Scenarios
 
-Each firmware claims the fixed address 90, runs, then ends the debug session with a
+Each firmware initially claims address 90, runs, then ends the debug session with a
 semihosting exit (0 pass, 1 fail).
 
 | Scenario | DUT | Host oracle |
@@ -82,10 +83,47 @@ In case 2 the first three fragments must be consumed; the next message opens the
 session slot and reveals if the previous session had expired instead of being dropped
 by the truncated continuation. The capture check alone does not prove DUT reception.
 
-The oracle filters other traffic by source address. Before the HIL tests, the two boards ran
-continuous publishers at addresses 80 and 81; flashing the test firmware replaces those images.
-Each scenario ends after its checks, so a silent bus after both boards have finished is normal.
-The current scenarios use the host as the DUT's peer, not the other STM32.
+The Fast Packet oracle filters other traffic by source address. Before the HIL tests, the two
+boards ran continuous publishers at addresses 80 and 81; flashing the test firmware replaces
+those images. Each scenario ends after its checks, so a silent bus after both boards have
+finished is normal. The scenarios use the host as the DUT's peer, not the other STM32.
+
+### Opt-in Commanded Address RX
+
+Run `rx_commanded_address` explicitly; neither `just hil` without arguments nor `just check`
+runs it. Select one STM32G431CB (`STM32G431CBUx`, `thumbv7em-none-eabihf`), with the other
+board not running the same test and with the bench isolated at 250 kbit/s:
+
+```sh
+export DEFMT_LOG=info
+KORRI_HIL_CAN=can0 KORRI_HIL_PROBE=<BOARD_A_PROBE_SELECTOR> KORRI_HIL_OUT=./hil-results/board-a just hil rx_commanded_address
+KORRI_HIL_CAN=can0 KORRI_HIL_PROBE=<BOARD_B_PROBE_SELECTOR> KORRI_HIL_OUT=./hil-results/board-b just hil rx_commanded_address
+```
+
+Only this test firmware calls `with_commanded_address_rx()`. The host opens the injector
+only after capture of its exact global 60928 claim from SA 90, DLC 8, NAME
+`0x409691011CBAB3A1`. It then sends only the scenario's fixed BAM byte fixtures from SA 91
+and the two fixed competing claims; it does not derive a target from the bus. The DUT's
+configured candidates are `[90, 94]`:
+
+1. Command 92 and require an actual claim, then a confirmed acquisition event from the
+   Embassy runner. Send command 93 during the claim for 92. The DUT must receive the exact
+   frames while still `Claiming(92)`, confirm 92 at the original 250 ms deadline (DUT check:
+   248–260 ms from receipt of the first command's final TP.DT), and hold it with no replay.
+2. Command 94 and defeat its pending claim with a lower test NAME. The DUT must go back to
+   90, the start of its configured strategy, and acquire it without notifying the application.
+   Defeat 90 with a second lower test NAME: the strategy must skip the lost 94 and enter
+   `CannotClaim` (claim from SA 254), still without notification.
+3. Command 95 while the DUT is in `CannotClaim`, before its normal retry. Require a claim and
+   confirmed acquisition event for 95, then a stable hold without any further event.
+
+The host oracle checks the ordered wire transcript (claims, both competitors, BAM IDs,
+DLCs and all bytes). The firmware separately checks reception, published engine states,
+confirmation timestamps and events, with a 20 s deadline and 300 ms no-event/no-replay
+checks after each commanded acquisition. After the initial claim, the host allows 1 s for
+any claim that gates the next injection; a collision or ignored command arriving outside
+arbitration fails the DUT verdict. Both verdicts must pass. This checks these RX behaviors
+on this bench; it is not normative certification or a general ISO TP sender.
 
 The firmware ends with a semihosting call that faults when no debugger is attached: flashed
 boards are test images, to be reflashed with their normal firmware afterwards.

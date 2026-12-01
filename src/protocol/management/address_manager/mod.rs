@@ -25,8 +25,11 @@ use crate::{
     },
 };
 
-#[cfg(any(feature = "embassy", feature = "tokio"))]
-use crate::protocol::management::address_claiming::engine::ClaimOutput;
+#[cfg(any(test, feature = "embassy", feature = "tokio"))]
+use crate::protocol::{
+    management::address_claiming::engine::ClaimOutput,
+    transport::commanded_address::CommandedAddressRx,
+};
 
 /// Address manager: the claim engines plus the bus and clock they run on.
 ///
@@ -43,14 +46,15 @@ use crate::protocol::management::address_claiming::engine::ClaimOutput;
 /// Request for Address Claim. Above one Controller Application, claims are too,
 /// so two local NAMEs aiming at the same address see each other's claims.
 ///
-/// Two parts of J1939-81 are **not** implemented. There is no pseudo-random
-/// delay before the first claim, and ISO Commanded Address (PGN 65240) is
-/// treated as ordinary traffic. The latter arrives by BAM and needs the ISO
-/// Transport Protocol, which this crate does not have.
+/// There is no pseudo-random delay before the first claim. With either
+/// runtime, ISO Commanded Address reception is available as an opt-in via
+/// `with_commanded_address_rx`; general ISO Transport Protocol is not supported.
 pub struct AddressManager<'a, C: CanBus, T: KorriTimer, const N: usize = 1> {
     can_bus: C,
     timer: T,
     engines: [AddressClaimEngine<'a>; N],
+    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
+    commanded_address_rx: Option<CommandedAddressRx>,
 }
 
 impl<'a, C: CanBus, T: KorriTimer> AddressManager<'a, C, T>
@@ -108,8 +112,7 @@ where
     /// Build a manager for `N` Controller Applications sharing one bus.
     ///
     /// Fails if a NAME disagrees with its strategy, or if two Controller
-    /// Applications share a NAME: each would take the other's claim for its own
-    /// and never detect the conflict.
+    /// Applications share a NAME: a Commanded Address must identify just one.
     pub fn with_controllers(
         can_bus: C,
         timer: T,
@@ -137,7 +140,18 @@ where
             can_bus,
             timer,
             engines: engines.map(|engine| engine.expect("every engine was built")),
+            #[cfg(any(test, feature = "embassy", feature = "tokio"))]
+            commanded_address_rx: None,
         })
+    }
+
+    /// Accept ISO Commanded Address (PGN 65240) from the bus, disabled by default.
+    /// Global BAM only, with one reassembly slot per manager. Commands are
+    /// routed by exact NAME; the command is not authenticated or persisted.
+    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
+    pub fn with_commanded_address_rx(mut self) -> Self {
+        self.commanded_address_rx = Some(CommandedAddressRx::default());
+        self
     }
 
     /// Address held by Controller Application `index`, `None` until claimed.
@@ -145,13 +159,35 @@ where
         self.engines[index].claimed_address()
     }
 
-    /// Poll every engine at the same instant with the same `rx`. Its own
-    /// claim looped back is a no-op for an engine (`OwnClaim`); its own global
-    /// request is answered, as J1939-21 requires.
-    #[cfg(any(feature = "embassy", feature = "tokio"))]
-    pub(crate) fn poll_all(&mut self, rx: Option<&CanFrame>) -> [ClaimOutput; N] {
+    /// Poll every engine at the same instant. Only the addressed NAME sees a
+    /// completed command; a looped-back frame records its emitting controller.
+    /// `loopback` holds claims already sent but not yet delivered to the engines.
+    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
+    pub(crate) fn poll_all(
+        &mut self,
+        rx: Option<&CanFrame>,
+        local: Option<usize>,
+        loopback: &[Option<CanFrame>; N],
+    ) -> [ClaimOutput; N] {
         let now_ms = self.timer.now_ms();
-        core::array::from_fn(|index| self.engines[index].poll(now_ms, rx))
+        let command = match (rx, local, &mut self.commanded_address_rx) {
+            (Some(frame), None, Some(receiver)) => receiver
+                .process_frame(now_ms, frame)
+                .map(|[name @ .., address]| (IsoName::from_raw(u64::from_le_bytes(name)), address)),
+            _ => None,
+        };
+        core::array::from_fn(|index| {
+            let engine = &mut self.engines[index];
+            if let Some((_, address)) = command.filter(|(name, _)| *name == engine.name()) {
+                return engine.commanded(now_ms, address);
+            }
+            let pending_sibling_claims = loopback
+                .iter()
+                .enumerate()
+                .filter(|(from, _)| *from != index)
+                .filter_map(|(_, frame)| frame.as_ref());
+            engine.poll_with_loopback(now_ms, rx, local == Some(index), pending_sibling_claims)
+        })
     }
 
     /// Emit what `poll_all` decided, engine by engine, and return the nearest
@@ -271,3 +307,6 @@ where
         Ok(if sent == 1 { last } else { None })
     }
 }
+
+#[cfg(test)]
+mod tests;

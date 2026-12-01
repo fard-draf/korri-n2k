@@ -2,7 +2,7 @@
 //! `../firmware/src/lib.rs`.
 
 use crate::oracle::{self, Frame};
-use crate::{bus, hil_env::Env};
+use crate::{bus, commanded_address, hil_env::Env};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -25,7 +25,27 @@ pub fn injected_payload(index: u8) -> Vec<u8> {
         .collect()
 }
 
-pub const SCENARIOS: [&str; 3] = ["tx_fast_packet", "rx_fast_packet", "rx_fast_packet_edge"];
+const DEFAULT_SCENARIOS: [&str; 3] = ["tx_fast_packet", "rx_fast_packet", "rx_fast_packet_edge"];
+
+pub fn select(requested: &[String]) -> Result<Vec<&'static str>, String> {
+    if requested.is_empty() {
+        return Ok(DEFAULT_SCENARIOS.to_vec());
+    }
+    let known = [DEFAULT_SCENARIOS.as_slice(), &[commanded_address::SCENARIO]].concat();
+    if let Some(unknown) = requested
+        .iter()
+        .find(|name| !known.contains(&name.as_str()))
+    {
+        return Err(format!(
+            "unknown scenario {unknown}; known: {}",
+            known.join(", ")
+        ));
+    }
+    Ok(known
+        .into_iter()
+        .filter(|name| requested.iter().any(|r| r == name))
+        .collect())
+}
 
 /// One message the host injects: the shape of its frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,10 +111,12 @@ pub fn run(name: &str, elf: &Path, env: &Env) -> Result<Verdict, String> {
     let capture = bus::Capture::start(&env.can)?;
     let mut firmware = spawn_firmware(elf, env, &log_path)?;
 
-    let injection = if name.starts_with("rx_fast_packet") {
-        inject_when_ready(name, &capture, &mut firmware, env)
-    } else {
-        Ok(())
+    let injection = match name {
+        commanded_address::SCENARIO => commanded_address::inject(&capture, &mut firmware, env),
+        "rx_fast_packet" | "rx_fast_packet_edge" => {
+            inject_when_ready(name, &capture, &mut firmware, env)
+        }
+        _ => Ok(()),
     };
     let status = wait_firmware(&mut firmware);
     std::thread::sleep(Duration::from_millis(300));
@@ -117,6 +139,9 @@ pub fn run(name: &str, elf: &Path, env: &Env) -> Result<Verdict, String> {
             oracle::check_tx(&frames, DUT_ADDRESS, env.expected_messages, TX_HOURS_BASE)
         }
         "rx_fast_packet_edge" => injection.and_then(|()| check_rx_fast_packet_edge(&frames)),
+        commanded_address::SCENARIO => {
+            injection.and_then(|()| commanded_address::check_capture(&frames))
+        }
         _ => injection.and_then(|()| claim_position(&frames).map(|_| ())),
     };
     Ok(Verdict {
@@ -224,6 +249,19 @@ fn inject_when_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commanded_address_scenario_requires_explicit_selection() {
+        assert_eq!(
+            select(&[]).unwrap(),
+            ["tx_fast_packet", "rx_fast_packet", "rx_fast_packet_edge"]
+        );
+        assert_eq!(
+            select(&["rx_commanded_address".into()]).unwrap(),
+            [commanded_address::SCENARIO]
+        );
+        assert!(select(&["rx_commanded_address_typo".into()]).is_err());
+    }
 
     #[test]
     fn injected_payload_pattern_is_pinned() {
