@@ -14,6 +14,16 @@ pub enum RequestAction {
     Done(usize),
 }
 
+/// The same NAME was seen at two addresses without an observed loss of the
+/// previous address. This observation does not establish that there are two
+/// devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameSeenAtTwoAddresses {
+    pub name: IsoName,
+    pub previous_address: u8,
+    pub observed_address: u8,
+}
+
 #[derive(PartialEq, Eq)]
 pub enum State {
     Idle,
@@ -24,6 +34,10 @@ pub enum State {
     },
 }
 
+/// Collect an address catalogue from the global claims received during one request.
+/// [`RequestAction::Done`] gives the length of the valid prefix of the caller's
+/// buffer. This is a bounded view of the observed claims, not proof of address
+/// ownership.
 pub struct AddressRequester<'a> {
     state: State,
     source_address: u8,
@@ -52,12 +66,26 @@ impl<'a> AddressRequester<'a> {
         }
     }
 
+    /// Advance discovery without returning diagnostics.
     pub fn poll(
         &mut self,
         now_ms: u64,
         rx: Option<&CanFrame>,
     ) -> Result<RequestAction, ClaimFault> {
-        match self.state {
+        self.poll_with_diagnostic(now_ms, rx)
+            .map(|(action, _)| action)
+    }
+
+    /// Advance discovery and return the action and any diagnostic from this poll.
+    /// A claim of a different address by a NAME still in the catalogue is
+    /// reported even if the new claim loses arbitration. An unchanged claim or
+    /// a NAME no longer in the catalogue does not trigger the diagnostic.
+    pub fn poll_with_diagnostic(
+        &mut self,
+        now_ms: u64,
+        rx: Option<&CanFrame>,
+    ) -> Result<(RequestAction, Option<NameSeenAtTwoAddresses>), ClaimFault> {
+        let output = match self.state {
             State::Idle => {
                 if !address::is_claimable(self.source_address) {
                     return Err(ClaimFault::RequestAddressClaimErr);
@@ -78,9 +106,9 @@ impl<'a> AddressRequester<'a> {
                 };
 
                 self.state = State::Sending(request_frame);
-                Ok(RequestAction::Send(request_frame))
+                (RequestAction::Send(request_frame), None)
             }
-            State::Sending(frame) => Ok(RequestAction::Send(frame)),
+            State::Sending(frame) => (RequestAction::Send(frame), None),
             State::Listening {
                 mut device_count,
                 deadline_ms,
@@ -88,56 +116,92 @@ impl<'a> AddressRequester<'a> {
                 let remaining_ms = deadline_ms.saturating_sub(now_ms);
                 if remaining_ms == 0 {
                     self.state = State::Idle;
-                    return Ok(RequestAction::Done(device_count));
+                    return Ok((RequestAction::Done(device_count), None));
                 }
 
-                let Some(frame) = rx else {
-                    return Ok(RequestAction::Wait(remaining_ms as u32));
+                let diagnostic =
+                    rx.and_then(|frame| self.reconcile_claim(&mut device_count, frame));
+                self.state = State::Listening {
+                    device_count,
+                    deadline_ms,
                 };
-
-                let Ok(name) = extract_name_from_claim(frame) else {
-                    return Ok(RequestAction::Wait(remaining_ms as u32));
-                };
-                let address = frame.id.source_address();
-                if !address::is_claimable(address) {
-                    return Ok(RequestAction::Wait(remaining_ms as u32));
-                }
-                if device_count < self.discovered_devices.len() {
-                    if !self.discovered_devices[0..device_count]
-                        .iter()
-                        .any(|(a, _)| *a == address)
-                    {
-                        self.discovered_devices[device_count] = (address, name);
-                        device_count += 1;
-                    }
-                    self.state = State::Listening {
-                        device_count,
-                        deadline_ms,
-                    };
-                    return Ok(RequestAction::Wait(remaining_ms as u32));
-                }
-                // TODO!: add defmt warn -> if the buffer is full or empty, frame is ignored.
-                Ok(RequestAction::Wait(remaining_ms as u32))
+                (RequestAction::Wait(remaining_ms as u32), diagnostic)
             }
+        };
+        Ok(output)
+    }
+
+    fn reconcile_claim(
+        &mut self,
+        device_count: &mut usize,
+        frame: &CanFrame,
+    ) -> Option<NameSeenAtTwoAddresses> {
+        let name = extract_name_from_claim(frame).ok()?;
+        let source = frame.id.source_address();
+        let cannot_claim = source == address::NULL_ADDR_254;
+        if !cannot_claim && !address::is_claimable(source) {
+            return None;
         }
+
+        let devices = &mut *self.discovered_devices;
+        let active = &devices[..*device_count];
+        let previous = active
+            .iter()
+            .position(|&(_, listed_name)| listed_name == name);
+        let diagnostic = if cannot_claim {
+            None
+        } else {
+            if previous.is_some_and(|index| active[index].0 == source) {
+                return None;
+            }
+            let diagnostic = previous.map(|index| NameSeenAtTwoAddresses {
+                name,
+                previous_address: active[index].0,
+                observed_address: source,
+            });
+
+            if let Some(incumbent) = active.iter().position(|&(addr, _)| addr == source) {
+                if name < devices[incumbent].1 {
+                    devices[incumbent] = (source, name);
+                }
+            } else {
+                if let Some(index) = previous {
+                    devices[index] = (source, name);
+                } else if *device_count < devices.len() {
+                    devices[*device_count] = (source, name);
+                    *device_count += 1;
+                }
+                return diagnostic;
+            }
+            diagnostic
+        };
+
+        // The old entry is stale after Cannot Claim or a move to an occupied address, even on loss.
+        if let Some(index) = previous {
+            devices.copy_within(index + 1..*device_count, index);
+            *device_count -= 1;
+        }
+        diagnostic
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::management::address_claiming::build_address_claim_frame;
 
     #[test]
     fn request_timer_starts_after_send() {
-        let mut devices = [];
+        let mut devices = [(0, IsoName::from_raw(0))];
         let mut requester = AddressRequester::new(17, &mut devices);
+        let claim = build_address_claim_frame(IsoName::from_raw(1), 42);
 
         assert!(matches!(
             requester.poll(100, None),
             Ok(RequestAction::Send(_))
         ));
         assert!(matches!(
-            requester.poll(500, None),
+            requester.poll(500, Some(&claim)),
             Ok(RequestAction::Send(_))
         ));
 
@@ -147,8 +211,8 @@ mod tests {
             Ok(RequestAction::Wait(1))
         ));
         assert!(matches!(
-            requester.poll(800, None),
-            Ok(RequestAction::Done(0))
+            requester.poll_with_diagnostic(800, Some(&claim)),
+            Ok((RequestAction::Done(0), None))
         ));
     }
 
@@ -166,13 +230,16 @@ mod tests {
     }
 
     #[test]
-    fn non_global_claim_is_not_listed() {
+    fn only_global_claims_with_eight_bytes_are_listed() {
         let source = 42;
         let name = IsoName::from_raw(1);
         let empty_slot = (0, IsoName::from_raw(0));
-        for (destination, expected_count, expected_device) in
-            [(address::GLOBAL, 1, (source, name)), (7, 0, empty_slot)]
-        {
+        for (destination, len, expected_count, expected_device) in [
+            (address::GLOBAL, 8, 1, (source, name)),
+            (address::GLOBAL, 7, 0, empty_slot),
+            (address::GLOBAL, 9, 0, empty_slot),
+            (7, 8, 0, empty_slot),
+        ] {
             let mut devices = [empty_slot];
             let mut requester = AddressRequester::new(17, &mut devices);
             assert!(matches!(
@@ -188,7 +255,7 @@ mod tests {
                     .build()
                     .unwrap(),
                 data: name.raw().to_le_bytes(),
-                len: 8,
+                len,
             };
             assert!(matches!(
                 requester.poll(1, Some(&claim)),
@@ -205,8 +272,6 @@ mod tests {
 
     #[test]
     fn claims_from_unclaimable_addresses_are_not_listed() {
-        use crate::protocol::management::address_claiming::build_address_claim_frame;
-
         let mut devices = [(0u8, IsoName::from_raw(0)); 4];
         let mut requester = AddressRequester::new(17, &mut devices);
         assert!(matches!(
@@ -216,7 +281,7 @@ mod tests {
         requester.tx_sent(0);
 
         // 254 is a node in Cannot Claim, 255 is never a valid source.
-        for source in [254, 255, 42] {
+        for source in [252, 253, 254, 255, 0, 251] {
             let claim =
                 build_address_claim_frame(IsoName::from_raw(0xAB00 + source as u64), source);
             assert!(matches!(
@@ -226,8 +291,14 @@ mod tests {
         }
         assert!(matches!(
             requester.poll(10_000, None),
-            Ok(RequestAction::Done(1))
+            Ok(RequestAction::Done(2))
         ));
-        assert_eq!(devices[0], (42, IsoName::from_raw(0xAB00 + 42)));
+        assert_eq!(
+            devices[..2],
+            [
+                (0, IsoName::from_raw(0xAB00)),
+                (251, IsoName::from_raw(0xAB00 + 251))
+            ]
+        );
     }
 }
