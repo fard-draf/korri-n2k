@@ -1,6 +1,18 @@
 //! Claim without a runtime: [`AddressClaimEngine`] is synchronous and does no
 //! I/O. It takes a millisecond reading and an optional frame, and returns a
 //! [`ClaimOutput`]. A bare-metal main loop drives it with no executor or timer.
+//! The first claim and each Cannot Claim use a NAME-seeded delay of
+//! 0.6 ms times a pseudo-random byte, rounded up to whole milliseconds.
+//! Keep polling for incoming frames during the delay. A same-NAME claim
+//! can stop the first attempt before it transmits; other NAMEs take part in
+//! arbitration only after the claim is sent. The first claim also answers
+//! any claim requests received during its wait. Defences and ordinary
+//! reclaims (including retries) do not wait.
+//!
+//! [`AddressClaimEngine::tx_sent`] starts the 250 ms arbitration window or,
+//! after the initial Cannot Claim, the 10 s retry window. In Cannot Claim,
+//! requests share any already scheduled send. Subsequent replies do not move
+//! the retry deadline, and a due retry takes precedence over a delayed reply.
 //!
 //! ```rust,ignore
 //! loop {
@@ -96,12 +108,13 @@ pub enum ClaimEvent {
 /// so the engine is never observed before one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClaimStatus {
-    /// Emitting for the carried address and waiting out the arbitration window.
+    /// Preparing to emit for the carried address, or waiting out arbitration.
     /// The address is not usable yet.
     Claiming(u8),
     /// The carried address is held and may be emitted from.
     Claimed(u8),
-    /// Every candidate address was refused. A retry is pending.
+    /// No candidate address remains. Cannot Claim may still be waiting to go
+    /// out; the retry timer starts when that send is acknowledged.
     CannotClaim,
     /// A pending claim met an external claim with the same NAME.
     /// No address is usable and the engine is silent until recreated.
@@ -111,8 +124,8 @@ pub enum ClaimStatus {
 impl ClaimStatus {
     /// The address the node may emit from, `None` in every other state.
     ///
-    /// `Claiming` returns `None` on purpose. The arbitration window is still
-    /// open, so the address is not ours yet.
+    /// `Claiming` returns `None` on purpose. Arbitration has not finished, so
+    /// the address is not ours yet.
     pub fn claimed_address(&self) -> Option<u8> {
         match self {
             Self::Claimed(address) => Some(*address),
@@ -124,9 +137,21 @@ impl ClaimStatus {
 #[derive(PartialEq, Eq, Debug)]
 enum State {
     Unclaimed,
-    Claiming { frame: CanFrame, deadline_ms: u64 },
-    Claimed { frame: CanFrame },
-    CannotClaim { retry_at_ms: u64 },
+    WaitingFirst {
+        frame: CanFrame,
+        send_at_ms: u64,
+    },
+    Claiming {
+        frame: CanFrame,
+        deadline_ms: u64,
+    },
+    Claimed {
+        frame: CanFrame,
+    },
+    CannotClaim {
+        send_at_ms: Option<u64>,
+        retry_at_ms: Option<u64>,
+    },
     NameConflict,
 }
 
@@ -137,6 +162,7 @@ pub struct AddressClaimEngine<'a> {
     // A commanded candidate is tried separately and skipped by the fallback iterator.
     commanded_address: Option<u8>,
     state: State,
+    random_state: u64,
     tx_pending: bool,
     last_name_defence_ms: Option<u64>,
 }
@@ -152,6 +178,7 @@ impl<'a> AddressClaimEngine<'a> {
             strategy,
             commanded_address: None,
             state: State::Unclaimed,
+            random_state: my_name.raw(),
             tx_pending: false,
             last_name_defence_ms: None,
         })
@@ -163,13 +190,23 @@ impl<'a> AddressClaimEngine<'a> {
             // Unreachable: `output` only runs after a transition, and every
             // transition leaves `Unclaimed` behind for good.
             State::Unclaimed => unreachable!("output() called before the first campaign"),
+            State::WaitingFirst { frame, send_at_ms } => (
+                ClaimStatus::Claiming(frame.id.source_address()),
+                Some(send_at_ms),
+            ),
             State::Claiming { frame, deadline_ms } => {
                 let wake_at_ms = (!self.tx_pending).then_some(deadline_ms);
                 (ClaimStatus::Claiming(frame.id.source_address()), wake_at_ms)
             }
             State::Claimed { frame } => (ClaimStatus::Claimed(frame.id.source_address()), None),
-            State::CannotClaim { retry_at_ms } => {
-                let wake_at_ms = (!self.tx_pending).then_some(retry_at_ms);
+            State::CannotClaim {
+                send_at_ms,
+                retry_at_ms,
+            } => {
+                let wake_at_ms = match (send_at_ms, retry_at_ms) {
+                    (Some(send), Some(retry)) => Some(send.min(retry)),
+                    (send, retry) => send.or(retry),
+                };
                 (ClaimStatus::CannotClaim, wake_at_ms)
             }
             State::NameConflict => (ClaimStatus::NameConflict, None),
@@ -183,33 +220,71 @@ impl<'a> AddressClaimEngine<'a> {
         }
     }
 
-    fn start_claim(&mut self) -> ClaimOutput {
-        self.addr_iterator = AddressClaimIterator::new(self.strategy);
-        self.commanded_address = None;
-        self.claim_next_candidate()
+    fn delayed_send_at(&mut self, now_ms: u64) -> u64 {
+        // SplitMix64 mixes the whole NAME, including consecutive unique numbers.
+        self.random_state = self.random_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.random_state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let byte = ((z ^ (z >> 31)) >> 56) as u8;
+        now_ms.saturating_add((u64::from(byte) * 3).div_ceil(5))
     }
 
-    fn claim_next_candidate(&mut self) -> ClaimOutput {
+    fn reset_strategy(&mut self) {
+        self.addr_iterator = AddressClaimIterator::new(self.strategy);
+        self.commanded_address = None;
+    }
+
+    fn claim_next_candidate(&mut self, now_ms: u64) -> ClaimOutput {
         let mut address = self.addr_iterator.try_next_addr();
         while self.commanded_address == Some(address) {
             address = self.addr_iterator.try_next_addr();
         }
-        self.claim(address)
+        if address == NULL_ADDR_254 {
+            self.schedule_cannot_claim(now_ms, None)
+        } else {
+            self.send_claim(build_address_claim_frame(self.my_name, address))
+        }
     }
 
-    fn claim(&mut self, address: u8) -> ClaimOutput {
-        let frame = build_address_claim_frame(self.my_name, address);
-        // No deadline is exposed or used until tx_sent acknowledges the frame.
-        self.state = if address == NULL_ADDR_254 {
-            State::CannotClaim { retry_at_ms: 0 }
-        } else {
-            State::Claiming {
-                frame,
-                deadline_ms: 0,
-            }
+    fn send_claim(&mut self, frame: CanFrame) -> ClaimOutput {
+        // No arbitration deadline is exposed until tx_sent acknowledges the frame.
+        self.state = State::Claiming {
+            frame,
+            deadline_ms: 0,
         };
         self.tx_pending = true;
         self.output(Some(frame))
+    }
+
+    fn schedule_cannot_claim(&mut self, now_ms: u64, retry_at_ms: Option<u64>) -> ClaimOutput {
+        let send_at_ms = self.delayed_send_at(now_ms);
+        if send_at_ms == now_ms {
+            self.send_cannot_claim(retry_at_ms)
+        } else {
+            self.state = State::CannotClaim {
+                send_at_ms: Some(send_at_ms),
+                retry_at_ms,
+            };
+            self.output(None)
+        }
+    }
+
+    fn send_cannot_claim(&mut self, retry_at_ms: Option<u64>) -> ClaimOutput {
+        self.state = State::CannotClaim {
+            send_at_ms: None,
+            retry_at_ms,
+        };
+        self.tx_pending = true;
+        self.output(Some(build_address_claim_frame(self.my_name, NULL_ADDR_254)))
+    }
+
+    fn name_conflict(&mut self) -> ClaimOutput {
+        self.state = State::NameConflict;
+        ClaimOutput {
+            event: Some(ClaimEvent::NameConflict),
+            ..self.output(None)
+        }
     }
 
     #[cfg(any(test, feature = "embassy", feature = "tokio"))]
@@ -219,7 +294,9 @@ impl<'a> AddressClaimEngine<'a> {
 
     /// Offer a complete, validated Commanded Address for this engine's NAME.
     /// The caller opts in explicitly by calling this method; `poll` alone does
-    /// not decode commands. A rejected command is only a clock tick.
+    /// not decode commands. A valid command accepted in `CannotClaim` replaces
+    /// any delayed Cannot Claim that has not been returned in `ClaimOutput::tx`.
+    /// A rejected command is only a clock tick.
     pub fn commanded(&mut self, now_ms: u64, address: u8) -> ClaimOutput {
         let can_start = match self.state {
             State::Claimed { frame } => address != frame.id.source_address(),
@@ -233,7 +310,7 @@ impl<'a> AddressClaimEngine<'a> {
         // The configured strategy is the fallback, not modified by the command.
         self.addr_iterator = AddressClaimIterator::new(self.strategy);
         self.commanded_address = Some(address);
-        self.claim(address)
+        self.send_claim(build_address_claim_frame(self.my_name, address))
     }
 
     /// Poll with a frame known to have been emitted by this Controller Application.
@@ -251,8 +328,10 @@ impl<'a> AddressClaimEngine<'a> {
                 State::Claiming { deadline_ms, .. } => {
                     *deadline_ms = now_ms.saturating_add(CLAIM_DELAY_MS as u64);
                 }
-                State::CannotClaim { retry_at_ms } => {
-                    *retry_at_ms = now_ms.saturating_add(CANNOT_CLAIM_RETRY_DELAY_MS as u64);
+                State::CannotClaim { retry_at_ms, .. } => {
+                    retry_at_ms.get_or_insert_with(|| {
+                        now_ms.saturating_add(u64::from(CANNOT_CLAIM_RETRY_DELAY_MS))
+                    });
                 }
                 State::Claimed { .. } => self.last_name_defence_ms = Some(now_ms),
                 _ => unreachable!("pending send without a frame"),
@@ -279,7 +358,7 @@ impl<'a> AddressClaimEngine<'a> {
     pub(in crate::protocol::management) fn poll_with_loopback<'frame>(
         &mut self,
         now_ms: u64,
-        rx: Option<&CanFrame>,
+        rx: Option<&'frame CanFrame>,
         own_frame: bool,
         mut pending_sibling_claims: impl Iterator<Item = &'frame CanFrame>,
     ) -> ClaimOutput {
@@ -293,17 +372,36 @@ impl<'a> AddressClaimEngine<'a> {
             return self.output(Some(tx));
         }
 
-        // TODO!: check the pseudo-random delay for claiming
+        if self.state == State::Unclaimed {
+            let address = self.addr_iterator.try_next_addr();
+            if address == NULL_ADDR_254 {
+                return self.schedule_cannot_claim(now_ms, None);
+            }
+            self.state = State::WaitingFirst {
+                frame: build_address_claim_frame(self.my_name, address),
+                send_at_ms: self.delayed_send_at(now_ms),
+            };
+        }
+
         match self.state {
-            // Not started. Whatever arrived, the campaign begins now.
-            //
-            // A request is not special-cased here. Answering it with a Cannot
-            // Claim and staying put would leave the node addressless for as long
-            // as requests keep coming: the runner reads the bus before the wake
-            // deadline, so a steady stream always wins the race. The Address
-            // Claim `start_claim` emits is itself the answer to the request, and
-            // a strategy with no claimable address emits the Cannot Claim anyway.
-            State::Unclaimed => self.start_claim(),
+            State::Unclaimed => unreachable!("campaign has started"),
+            State::WaitingFirst { frame, send_at_ms } => {
+                let address = frame.id.source_address();
+                if rx.into_iter().chain(pending_sibling_claims).any(|claim| {
+                    matches!(
+                        classify_claim(claim, self.my_name, address),
+                        ClaimRelation::SameName
+                    )
+                }) {
+                    return self.name_conflict();
+                }
+                // The first claim itself answers any requests during this wait.
+                if now_ms >= send_at_ms {
+                    self.send_claim(frame)
+                } else {
+                    self.output(None)
+                }
+            }
 
             State::Claiming { frame, deadline_ms } => {
                 let mut tx = None;
@@ -316,14 +414,8 @@ impl<'a> AddressClaimEngine<'a> {
                             // A loss outranks the deadline, including at the exact
                             // millisecond it expires: winning the wait does not
                             // make the address ours if someone better claimed it.
-                            ClaimRelation::WeLose => return self.claim_next_candidate(),
-                            ClaimRelation::SameName => {
-                                self.state = State::NameConflict;
-                                return ClaimOutput {
-                                    event: Some(ClaimEvent::NameConflict),
-                                    ..self.output(None)
-                                };
-                            }
+                            ClaimRelation::WeLose => return self.claim_next_candidate(now_ms),
+                            ClaimRelation::SameName => return self.name_conflict(),
                             // We win: defend, deadline untouched.
                             ClaimRelation::WeWin => tx = Some(frame),
                             ClaimRelation::Unrelated | ClaimRelation::PeerCannotClaim => {}
@@ -344,7 +436,7 @@ impl<'a> AddressClaimEngine<'a> {
                             ClaimRelation::WeLose
                         )
                     }) {
-                        return self.claim_next_candidate();
+                        return self.claim_next_candidate(now_ms);
                     }
                     self.state = State::Claimed { frame };
                     if self.commanded_address == Some(address) {
@@ -366,7 +458,7 @@ impl<'a> AddressClaimEngine<'a> {
                         tx = Some(frame);
                     } else {
                         match classify_claim(recv_frame, self.my_name, frame.id.source_address()) {
-                            ClaimRelation::WeLose => return self.claim_next_candidate(),
+                            ClaimRelation::WeLose => return self.claim_next_candidate(now_ms),
                             ClaimRelation::WeWin => tx = Some(frame),
                             ClaimRelation::SameName => {
                                 self.tx_pending = self.last_name_defence_ms.is_none_or(|last| {
@@ -385,22 +477,26 @@ impl<'a> AddressClaimEngine<'a> {
                 self.output(tx)
             }
 
-            State::CannotClaim { retry_at_ms } => {
-                // The retry comes first: answering requests must not postpone it.
-                if now_ms >= retry_at_ms {
-                    return self.start_claim();
+            State::CannotClaim {
+                send_at_ms,
+                retry_at_ms,
+            } => {
+                // A retry supersedes any reply not yet handed to the driver.
+                if retry_at_ms.is_some_and(|at| now_ms >= at) {
+                    self.reset_strategy();
+                    return self.claim_next_candidate(now_ms);
                 }
-
-                let tx = match rx {
-                    Some(recv_frame)
-                        if is_addressed_claim_request_message(recv_frame, NULL_ADDR_254) =>
-                    {
-                        Some(build_address_claim_frame(self.my_name, NULL_ADDR_254))
+                if let Some(send_at_ms) = send_at_ms {
+                    // Requests coalesce without moving this deadline.
+                    if now_ms >= send_at_ms {
+                        return self.send_cannot_claim(retry_at_ms);
                     }
-                    _ => None,
-                };
-
-                self.output(tx)
+                } else if rx
+                    .is_some_and(|frame| is_addressed_claim_request_message(frame, NULL_ADDR_254))
+                {
+                    return self.schedule_cannot_claim(now_ms, retry_at_ms);
+                }
+                self.output(None)
             }
             State::NameConflict => self.output(None),
         }

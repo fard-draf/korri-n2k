@@ -46,7 +46,8 @@ use crate::protocol::{
 /// Request for Address Claim. Above one Controller Application, claims are too,
 /// so two local NAMEs aiming at the same address see each other's claims.
 ///
-/// There is no pseudo-random delay before the first claim. With either
+/// The first claim and each Cannot Claim wait for a NAME-seeded delay of up to
+/// 153 ms; the arbitration window starts after the claim is sent. With either
 /// runtime, ISO Commanded Address reception is available as an opt-in via
 /// `with_commanded_address_rx`; general ISO Transport Protocol is not supported.
 pub struct AddressManager<'a, C: CanBus, T: KorriTimer, const N: usize = 1> {

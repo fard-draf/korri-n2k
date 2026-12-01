@@ -74,6 +74,7 @@ fn run(engine: &mut AddressClaimEngine, bus: &mut ScriptedBus) -> Option<u8> {
 
         // First, always. A `Claimed` handed back with a defence frame still owes
         // that frame to the bus, and leaving on the status would drop it.
+        let sent = output.tx.is_some();
         if let Some(frame) = output.tx {
             bus.send(now_ms, &frame);
             output = engine.tx_sent(now_ms);
@@ -81,10 +82,11 @@ fn run(engine: &mut AddressClaimEngine, bus: &mut ScriptedBus) -> Option<u8> {
 
         match output.status {
             ClaimStatus::Claimed(address) => return Some(address),
-            // This example gives up here; a long-running node would instead wait
-            // for `wake_at_ms` and let the engine retry the whole campaign.
-            ClaimStatus::CannotClaim | ClaimStatus::NameConflict => return None,
-            ClaimStatus::Claiming(_) => {}
+            // Give up only after sending Cannot Claim; a long-running node
+            // would keep polling and let the engine retry the campaign.
+            ClaimStatus::CannotClaim if sent => return None,
+            ClaimStatus::NameConflict => return None,
+            ClaimStatus::Claiming(_) | ClaimStatus::CannotClaim => {}
         }
 
         // An absolute deadline, and an upper bound rather than a sleep order:
@@ -110,11 +112,12 @@ fn main() {
     let mut bus = ScriptedBus::new(Vec::new());
     println!("  claimed {:?}\n", run(&mut engine, &mut bus));
 
-    println!("a lower NAME claims address 42 after 100 ms:");
+    // 200 ms is after any initial send delay but before acquisition.
+    println!("a lower NAME claims address 42 after 200 ms:");
     let rival = IsoName::from_raw(0x0234_5678_90AB_CDEF);
     assert!(rival < my_name, "a lower NAME wins the arbitration");
 
     let mut engine = AddressClaimEngine::new(my_name, strategy).expect("NAME must be AAC");
-    let mut bus = ScriptedBus::new(vec![(100, build_address_claim_frame(rival, 42))]);
+    let mut bus = ScriptedBus::new(vec![(200, build_address_claim_frame(rival, 42))]);
     println!("  claimed {:?}", run(&mut engine, &mut bus));
 }

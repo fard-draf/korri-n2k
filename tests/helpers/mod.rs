@@ -25,6 +25,11 @@ impl MockCanBus {
         self.rx.try_lock().ok()?.try_recv().ok()
     }
 
+    /// Make the peer's next send fail without closing our send channel.
+    pub async fn close_receive(&mut self) {
+        self.rx.lock().await.close();
+    }
+
     /// Construct a pair of interconnected buses (DUT ↔ host).
     pub fn create_pair() -> (Self, Self) {
         let (dut_tx, host_rx) = mpsc::unbounded_channel();

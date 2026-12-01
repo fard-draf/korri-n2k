@@ -125,7 +125,8 @@ async fn sibling_controllers_settle_on_distinct_addresses() {
         tokio::select! {
             result = &mut runner_future => panic!("supervisor ended unexpectedly: {:?}", result),
             _ = async {
-                tokio::time::sleep(Duration::from_millis(400)).await;
+                // Initial send delay plus the contention window.
+                tokio::time::sleep(Duration::from_millis(450)).await;
                 assert_eq!(low_handle.claimed_address(), Some(preferred));
                 assert_eq!(high_handle.claimed_address(), Some(preferred + 1));
                 while host_bus.try_recv().is_some() {}
