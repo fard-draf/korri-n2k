@@ -2,7 +2,8 @@
 
 A local bench, not run by GitHub CI: two STM32G431 boards, each connected to its own debug
 probe, share the host's `can0` bus. Both boards have passed the `tx_fast_packet` and `rx_fast_packet` scenarios;
-`rx_fast_packet_edge` is built and unit-tested offline but has not run on the bench yet.
+both also passed `rx_fast_packet_edge` on 2026-12-01 at `7bd4058`, with separate J-Link and WCH-Link runs
+and matching firmware and host verdicts.
 Each `just hil` invocation selects one board as the device under test (DUT), flashes it and
 checks the result twice: the firmware's own verdict and an oracle on the frames captured on
 `can0`. The two boards are tested in separate runs, not as a simultaneous transmitter/receiver pair.
