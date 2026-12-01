@@ -12,6 +12,10 @@ upstream: renamed lookups, corrected layouts, new variants. The engine gains
 instead of rejected.
 
 ### Added
+- `AddressRequester::poll_with_diagnostic` reports `NameSeenAtTwoAddresses`
+  when a NAME still in the discovery catalogue is observed at another address.
+  This is not proof of two devices. The existing `poll` and async discovery
+  façade keep their signatures and do not return diagnostics.
 - Opt-in ISO Commanded Address (PGN 65240) reception with `embassy` or `tokio`:
   `AddressManager::with_commanded_address_rx()` enables one global BAM receive
   session per manager, independent of the PGN manifest. The exact NAME selects
@@ -311,9 +315,12 @@ instead of rejected.
   destination-specific PGN built without a destination yielded `Err` forever,
   so a loop that skips errors never ended. It now yields the error once, then
   `None`.
-- Network discovery listed addresses 254 and 255: a node in Cannot Claim and
-  the invalid source. Neither can be sent to, and they used up the caller's
-  buffer. A claim from an address above 251 is now ignored.
+- Network discovery keeps one address per NAME and the lowest NAME at each
+  address. A move to an address with a higher-priority NAME removes the moving
+  NAME's old entry without recording the losing claim. Cannot Claim (source
+  254) removes only the matching NAME; no source above 251 is listed. These
+  updates still work with a full buffer, without evicting an unrelated entry
+  to make room for a new one.
 - `SendRawFrame` accepted a `CanFrame` whose `len` exceeded its 8 data bytes,
   and a driver slicing `data[..len]` would panic and end the runner. The
   supervisor now drops such a frame, as it already does for a `SendPayload`

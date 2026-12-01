@@ -11,9 +11,13 @@ use futures_util::pin_mut;
 /// The I/O-free discovery engine, same contract as the claim engine.
 pub mod engine;
 
-/// Broadcast a request and gather responses to enumerate devices.
+/// Broadcast a request and gather claims into the caller's buffer, returning
+/// the length of its valid prefix. The catalogue holds at most one address
+/// per NAME and one NAME per address. New entries that do not fit are skipped.
+///
 /// `source_address` must be an address the node holds; see
-/// [`engine::AddressRequester::new`].
+/// [`engine::AddressRequester::new`]. This façade does not return diagnostics;
+/// drive [`engine::AddressRequester::poll_with_diagnostic`] to observe them.
 pub async fn request_network_discovery<C: CanBus, T: KorriTimer>(
     can_bus: &mut C,
     timer: &mut T,
