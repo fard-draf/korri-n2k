@@ -9,6 +9,7 @@
 #![no_std]
 
 pub mod conf;
+mod fast_packet_rx;
 pub mod ports;
 pub mod starter;
 
@@ -17,6 +18,8 @@ use cortex_m_semihosting::debug;
 use defmt_rtt as _;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
+use fast_packet_rx::RxCheck;
+pub use fast_packet_rx::{EDGE_DELIVERED, PAYLOAD_LEN, injected_payload};
 use korri_n2k::protocol::management::{
     address_claiming::AddressClaimStrategy,
     address_manager::AddressManager,
@@ -26,7 +29,6 @@ use korri_n2k::protocol::management::{
     },
     iso_name::IsoName,
 };
-use korri_n2k::protocol::transport::fast_packet::assembler::{FastPacketAssembler, ProcessResult};
 use ports::{Stm32CanBus, Stm32Timer};
 
 /// Source address claimed by the device under test. 80 and 81 belong to the example
@@ -36,7 +38,6 @@ pub const DUT_ADDRESS: u8 = 90;
 pub const INJECTOR_ADDRESS: u8 = 91;
 /// Engine Parameters, Dynamic: a 26-byte Fast Packet.
 pub const PGN: u32 = 127_489;
-pub const PAYLOAD_LEN: usize = 26;
 /// Messages sent by `tx_fast_packet` and injected by the host for `rx_fast_packet`.
 pub const MESSAGE_COUNT: u8 = 5;
 
@@ -88,35 +89,29 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 /// Other fields keep `Pgn127489::new()` defaults: zero, except the reserved byte (FF).
 pub const TX_HOURS_BASE: u32 = 1_000;
 
-/// Payload the host injects as message `index` (`rx_fast_packet`).
-pub fn injected_payload(index: u8) -> [u8; PAYLOAD_LEN] {
-    core::array::from_fn(|k| (index as usize * 37 + k * 11 + 1) as u8)
-}
-
-/// `rx_fast_packet_edge`: the host injects five messages (`injected_payload` 0 to 4) and
-/// only these three reach the application. The two cut short (1 and 2) must vanish.
-/// Keep in step with `injections` in `../host/src/scenario.rs`.
-pub const EDGE_DELIVERED: [u8; 3] = [0, 3, 4];
-
 /// Reassembles the frames of `INJECTOR_ADDRESS` with the library and ends the session:
 /// exit 0 when the messages it delivers are `injected_payload(i)` for each `i` of
 /// `expected`, in this order, before `RX_DEADLINE`; 1 on any other message or at the
 /// deadline. A message that must be dropped but is delivered breaks the order.
 pub async fn receive_expected(
-    mut frames: AddressFrames<'static, FRAME_CAPACITY>,
+    frames: AddressFrames<'static, FRAME_CAPACITY>,
     expected: &[u8],
 ) -> ! {
-    let deadline = Instant::now() + RX_DEADLINE;
-    let mut assembler = FastPacketAssembler::new();
-    let mut received = 0usize;
+    receive_checked(frames, RxCheck::new(expected)).await
+}
 
+pub async fn receive_edge(frames: AddressFrames<'static, FRAME_CAPACITY>) -> ! {
+    receive_checked(frames, RxCheck::edge()).await
+}
+
+async fn receive_checked(
+    mut frames: AddressFrames<'static, FRAME_CAPACITY>,
+    mut check: RxCheck<'_>,
+) -> ! {
+    let deadline = Instant::now() + RX_DEADLINE;
     loop {
         let Ok(frame) = with_deadline(deadline, frames.recv()).await else {
-            defmt::error!(
-                "deadline: {=usize} of {=usize} messages",
-                received,
-                expected.len()
-            );
+            defmt::error!("deadline: {=usize} messages delivered", check.delivered);
             exit(false);
         };
         // Other nodes of the bench talk too: only the injector counts.
@@ -124,26 +119,19 @@ pub async fn receive_expected(
             continue;
         }
 
-        // Exactly the bytes the frame carries: the assembler checks the DLC.
-        let now_ms = Instant::now().as_millis();
-        if let ProcessResult::MessageComplete(message) =
-            assembler.process_frame(now_ms, frame.id, &frame.data[..frame.len])
-        {
-            if message.len != PAYLOAD_LEN
-                || message.payload[..PAYLOAD_LEN] != injected_payload(expected[received])
-            {
-                defmt::error!(
-                    "message {=usize} corrupt or unexpected, length {=usize}",
-                    received,
-                    message.len
-                );
+        let received = check.delivered;
+        let passed = match check.check(Instant::now().as_millis(), &frame) {
+            Ok(passed) => passed,
+            Err(error) => {
+                defmt::error!("RX check: {=str}", error);
                 exit(false);
             }
-            received += 1;
-            defmt::info!("message {=usize} intact", received);
-            if received == expected.len() {
-                exit(true);
-            }
+        };
+        if check.delivered > received {
+            defmt::info!("message {=usize} intact", check.delivered);
+        }
+        if passed {
+            exit(true);
         }
     }
 }

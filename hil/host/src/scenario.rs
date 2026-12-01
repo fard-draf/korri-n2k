@@ -13,6 +13,7 @@ pub const DUT_ADDRESS: u8 = 90;
 /// claiming it: the DUT is the only node that looks at it.
 pub const INJECTOR_ADDRESS: u8 = 91;
 pub const PGN: u32 = 127_489;
+const INJECTOR_ID: u32 = (2 << 26) | (PGN << 8) | INJECTOR_ADDRESS as u32;
 pub const PAYLOAD_LEN: usize = 26;
 pub const MESSAGE_COUNT: usize = 5;
 pub const TX_HOURS_BASE: u32 = 1_000;
@@ -43,7 +44,7 @@ pub enum Shape {
 
 /// The messages injected for `name`, in order, as (index of `injected_payload`, shape).
 /// The firmware expects the ones it must deliver: `EDGE_DELIVERED` in
-/// `../firmware/src/lib.rs`.
+/// `../../firmware/src/fast_packet_rx.rs`.
 pub fn injections(name: &str) -> Vec<(u8, Shape)> {
     match name {
         "rx_fast_packet_edge" => vec![
@@ -115,7 +116,8 @@ pub fn run(name: &str, elf: &Path, env: &Env) -> Result<Verdict, String> {
         "tx_fast_packet" => {
             oracle::check_tx(&frames, DUT_ADDRESS, env.expected_messages, TX_HOURS_BASE)
         }
-        _ => injection.and_then(|()| check_claim(&frames)),
+        "rx_fast_packet_edge" => injection.and_then(|()| check_rx_fast_packet_edge(&frames)),
+        _ => injection.and_then(|()| claim_position(&frames).map(|_| ())),
     };
     Ok(Verdict {
         firmware: firmware_result,
@@ -123,17 +125,42 @@ pub fn run(name: &str, elf: &Path, env: &Env) -> Result<Verdict, String> {
     })
 }
 
-fn check_claim(frames: &[Frame]) -> Result<(), String> {
-    let claimed = frames.iter().any(|f| {
-        oracle::source_address(f.id) == DUT_ADDRESS
-            && oracle::pgn(f.id) == 60928
-            && f.data.len() == 8
+fn check_rx_fast_packet_edge(frames: &[Frame]) -> Result<(), String> {
+    let claim = claim_position(frames)?;
+    let mut captured = frames.iter().enumerate().filter(|(_, frame)| {
+        oracle::source_address(frame.id) == INJECTOR_ADDRESS && oracle::pgn(frame.id) == PGN
     });
-    if claimed {
-        Ok(())
-    } else {
-        Err(format!("no address claim from {DUT_ADDRESS}"))
+    let expected = injections("rx_fast_packet_edge")
+        .into_iter()
+        .flat_map(|(index, shape)| frames_of(shape, INJECTOR_ID, index));
+    for (n, frame) in expected.enumerate() {
+        let (position, actual) = captured
+            .next()
+            .ok_or_else(|| format!("missing injection frame {n}"))?;
+        if position < claim {
+            return Err("injection frame before the DUT's claim".to_string());
+        }
+        if actual != &frame {
+            return Err(format!(
+                "injection frame {n}: captured {actual:02X?}, expected {frame:02X?}"
+            ));
+        }
     }
+    if captured.next().is_some() {
+        return Err("extra injection frames in the capture".to_string());
+    }
+    Ok(())
+}
+
+fn claim_position(frames: &[Frame]) -> Result<usize, String> {
+    frames
+        .iter()
+        .position(|f| {
+            oracle::source_address(f.id) == DUT_ADDRESS
+                && oracle::pgn(f.id) == 60928
+                && f.data.len() == 8
+        })
+        .ok_or_else(|| format!("no address claim from {DUT_ADDRESS}"))
 }
 
 fn spawn_firmware(elf: &Path, env: &Env, log_path: &PathBuf) -> Result<Child, String> {
@@ -172,7 +199,7 @@ fn inject_when_ready(
         if matches!(firmware.try_wait(), Ok(Some(_))) {
             return Err("firmware ended before claiming its address".to_string());
         }
-        if check_claim(&capture.snapshot()).is_ok() {
+        if claim_position(&capture.snapshot()).is_ok() {
             break;
         }
         if started.elapsed() > Duration::from_secs(env.timeout_s) {
@@ -184,9 +211,8 @@ fn inject_when_ready(
     std::thread::sleep(Duration::from_millis(300));
 
     let socket = bus::Injector::open(&env.can)?;
-    let id = (2u32 << 26) | (PGN << 8) | INJECTOR_ADDRESS as u32;
     for (index, shape) in injections(name) {
-        for frame in frames_of(shape, id, index) {
+        for frame in frames_of(shape, INJECTOR_ID, index) {
             socket.send(&frame)?;
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -221,19 +247,83 @@ mod tests {
     }
 
     #[test]
-    fn edge_frames_have_the_dlc_they_announce() {
-        let id = (2u32 << 26) | (PGN << 8) | INJECTOR_ADDRESS as u32;
-        let dlc = |shape, index| -> Vec<usize> {
-            frames_of(shape, id, index)
-                .iter()
-                .map(|f| f.data.len())
-                .collect()
-        };
+    fn check_rx_fast_packet_edge_rejects_missing_or_changed_capture_frames() {
+        let mut capture = vec![Frame {
+            id: 0x18EE_FF5A,
+            data: vec![0; 8],
+        }];
+        capture.extend(
+            injections("rx_fast_packet_edge")
+                .into_iter()
+                .flat_map(|(index, shape)| frames_of(shape, INJECTOR_ID, index)),
+        );
+        capture.insert(
+            2,
+            Frame {
+                id: INJECTOR_ID ^ 1,
+                data: vec![0; 8],
+            },
+        );
+        check_rx_fast_packet_edge(&capture).unwrap();
+        assert!(check_rx_fast_packet_edge(&capture[1..]).is_err());
+        let mut late_claim = capture.clone();
+        late_claim.swap(0, 1);
+        assert!(check_rx_fast_packet_edge(&late_claim).is_err());
+
+        for missing in [6, 13] {
+            // truncated first, then truncated last
+            let mut incomplete = capture.clone();
+            incomplete.remove(missing);
+            assert!(
+                check_rx_fast_packet_edge(&incomplete).is_err(),
+                "missing frame {missing}"
+            );
+        }
+        let mut padded = capture.clone();
+        padded[5].data.push(0xFF); // the exact short last frame
+        assert!(check_rx_fast_packet_edge(&padded).is_err());
+        let mut changed_payload = capture.clone();
+        changed_payload[13].data[1] ^= 1;
+        assert!(check_rx_fast_packet_edge(&changed_payload).is_err());
+        let mut in_order = capture.clone();
+        in_order.swap(19, 21); // [0, 3, 2, 1] becomes [0, 1, 2, 3]
+        assert!(check_rx_fast_packet_edge(&in_order).is_err());
+        capture.push(capture[21].clone());
+        assert!(check_rx_fast_packet_edge(&capture).is_err());
+    }
+
+    #[test]
+    fn edge_injection_pins_headers_and_dlcs_in_order() {
+        let headers_and_dlcs: Vec<_> = injections("rx_fast_packet_edge")
+            .into_iter()
+            .flat_map(|(index, shape)| frames_of(shape, INJECTOR_ID, index))
+            .map(|frame| (frame.data[0], frame.data.len()))
+            .collect();
         // 26 bytes: 6 + 7 + 7 + 6.
-        assert_eq!(dlc(Shape::ShortLastExact, 0), [8, 8, 8, 7]);
-        assert_eq!(dlc(Shape::TruncatedFirst, 1), [2, 8, 8, 8]);
-        assert_eq!(dlc(Shape::ShortLastTruncated, 2), [8, 8, 8, 6]);
-        assert_eq!(dlc(Shape::Padded, 3), [8, 8, 8, 8]);
-        assert_eq!(dlc(Shape::Reordered, 4), [8, 8, 8, 8]);
+        assert_eq!(
+            headers_and_dlcs,
+            [
+                (0x00, 8),
+                (0x01, 8),
+                (0x02, 8),
+                (0x03, 7),
+                (0x20, 2),
+                (0x21, 8),
+                (0x22, 8),
+                (0x23, 8),
+                (0x40, 8),
+                (0x41, 8),
+                (0x42, 8),
+                (0x43, 6),
+                (0x60, 8),
+                (0x61, 8),
+                (0x62, 8),
+                (0x63, 8),
+                (0x80, 8),
+                (0x83, 8),
+                (0x82, 8),
+                (0x81, 8),
+            ]
+        );
     }
 }

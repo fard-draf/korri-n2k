@@ -71,7 +71,15 @@ semihosting exit (0 pass, 1 fail).
 |---|---|---|
 | `tx_fast_packet` | Sends five Engine Parameters, Dynamic (127489, 26 bytes, Fast Packet) every 100 ms. | Reassembles the frames of address 90 byte by byte, independently of the library: DLC 8, `FF` padding, frame indices, sequence counter (+1 per message), announced length, all 26 payload bytes (zero defaults except the reserved `FF` byte and engine hours 1000…1004), plus the address claim before the first emission. |
 | `rx_fast_packet` | Reassembles with the library the five messages the host injects. Exit 0 if all arrive intact and in order within 20 s. | The DUT's claim is seen, then the host injects five 127489 messages from address 91 (never claimed) once the DUT is ready. |
-| `rx_fast_packet_edge` | Reassembles five injected messages and exits 0 only if exactly the first, the fourth and the fifth reach the application, intact and in order, within 20 s. | Same claim check, then five 127489 messages from address 91: (0) the last frame holds exactly its bytes (DLC 7, not padded) and is delivered; (1) the first frame is cut after its two header bytes and nothing is delivered; (2) the last frame is one byte short and nothing is delivered; (3) a padded message is delivered; (4) the continuations follow the first frame in reverse order and the message is delivered. A dropped message that is delivered anyway makes the next one a mismatch. |
+| `rx_fast_packet_edge` | Within 20 s, checks that the expected fragments reach the assembler, the truncated frames are rejected rather than missed or expired, and only messages 0, 3 and 4 reach the application intact and in order. | Checks the DUT's claim precedes all 20 injected frames and compares the captured identifiers, order, DLC and bytes against the five expected 127489 messages from address 91. |
+
+`rx_fast_packet_edge` injects (0) an exact short last frame (DLC 7, not padded),
+(1) a first frame cut after its two header bytes, (2) a last frame one byte short
+(DLC 6), (3) a padded message and (4) a message with continuations in reverse order.
+The DUT checks the sequence/index and DLC of each frame and the assembler's outcome.
+In case 2 the first three fragments must be consumed; the next message opens the sole
+session slot and reveals if the previous session had expired instead of being dropped
+by the truncated continuation. The capture check alone does not prove DUT reception.
 
 The oracle filters other traffic by source address. Before the HIL tests, the two boards ran
 continuous publishers at addresses 80 and 81; flashing the test firmware replaces those images.
