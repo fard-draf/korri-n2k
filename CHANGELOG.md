@@ -244,6 +244,17 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- The Embassy and Tokio address runners handle incoming frames, including ISO
+  Requests and competing claims, between Fast Packet fragments. One application
+  send is active per bus. The timer targets a nominal 2 ms from successful
+  driver send to the next fragment submission. An interrupted wait keeps a
+  rounded target based on the same acceptance. The actual gap depends on timer
+  resolution and does not guarantee spacing on the wire. After eight external
+  frames, a due fragment takes priority except at an address-claim deadline.
+  Once the runner processes loss of the sending address, it discards the
+  remaining fragments even if that address is later reacquired. An in-flight
+  send can still delay reception; frames already accepted by the driver
+  cannot be recalled.
 - The first Address Claim and each Cannot Claim now wait 0–153 ms (0.6 ms
   times a NAME-seeded pseudo-random byte, rounded up). When the wait is
   nonzero, the engine returns `wake_at_ms` instead of an immediate `tx`.

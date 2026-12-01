@@ -85,6 +85,18 @@
 //! back to the claim engines, a short Fast Packet included; a multi-frame Fast
 //! Packet is not.
 //!
+//! The runner handles incoming frames between Fast Packet fragments. The
+//! nominal timer interval is 2 ms from a successful driver `send` to the
+//! next fragment submission. If the wait is interrupted, the rounded target
+//! stays anchored to that acceptance. Timer resolution affects the actual
+//! interval: 2 ms is not a physical minimum or a guarantee of spacing on the
+//! wire. A due fragment (or, when idle, queued commands) gets a turn after
+//! eight external frames; reception keeps priority at claim deadlines.
+//! Processing loss of the sending address discards any remaining fragments.
+//! An in-progress driver send can still delay reception, and frames accepted
+//! by the driver cannot be recalled.
+//! Queueing a command does not confirm delivery.
+//!
 //! # Claim events and Commanded Address
 //!
 //! Call `AddressRunner::drive_with_claim_events(|index, event| ...)` in either
@@ -126,17 +138,12 @@ use core::fmt::Debug;
 
 use portable_atomic::{AtomicU16, Ordering};
 
-use crate::{
-    error::SendPgnError,
-    protocol::{
-        management::{address_claiming::engine::ClaimStatus, address_manager::AddressManager},
-        transport::{
-            can_frame::CanFrame,
-            fast_packet::MAX_FAST_PACKET_PAYLOAD,
-            traits::{can_bus::CanBus, korri_timer::KorriTimer},
-        },
-    },
+use crate::protocol::{
+    management::address_claiming::engine::ClaimStatus,
+    transport::{can_frame::CanFrame, fast_packet::MAX_FAST_PACKET_PAYLOAD},
 };
+
+mod runner;
 
 #[cfg(all(feature = "embassy", not(feature = "tokio")))]
 pub mod runner_embassy;
@@ -252,63 +259,4 @@ impl ClaimedAddress {
 pub enum AddressSupervisorRunError<E: Debug> {
     Receive(E),
     Send(E),
-}
-
-/// Run one command for Controller Application `index`. Only a bus error stops
-/// the runner: a rejected command is the caller's mistake and must not take
-/// address management down with it. `Ok(Some(frame))` is a single-frame
-/// emission the engines must see; `on_sent` sees every frame that reached the
-/// bus.
-async fn handle_command<'a, C: CanBus, T: KorriTimer, const N: usize>(
-    manager: &mut AddressManager<'a, C, T, N>,
-    index: usize,
-    command: SupervisorCommand,
-    on_sent: &mut impl FnMut(&CanFrame),
-) -> Result<Option<CanFrame>, AddressSupervisorRunError<C::Error>>
-where
-    C::Error: Debug,
-{
-    let result: Result<_, SendPgnError<C::Error>> = async {
-        match command {
-            // The caller supplied the source address: it must still be ours.
-            // A reclaim between build and send would make it someone else's.
-            SupervisorCommand::SendRawFrame(frame) => match manager.claimed_address_at(index) {
-                // `len` is a public field too: a driver slicing `data[..len]` would panic.
-                Some(_) if frame.len > frame.data.len() => Err(SendPgnError::Serialization),
-                Some(claimed) if frame.id.source_address() == claimed => {
-                    manager.emit_raw(&frame).await.map_err(SendPgnError::Send)?;
-                    on_sent(&frame);
-                    Ok(Some(frame))
-                }
-                _ => Err(SendPgnError::NotClaimed),
-            },
-            SupervisorCommand::SendPayload {
-                pgn,
-                priority,
-                destination,
-                len,
-                payload,
-            } => {
-                // `len` is a public field of the command, and under embassy the
-                // caller owns the channel: an out-of-range value must not panic.
-                let payload = payload.get(..len).ok_or(SendPgnError::Serialization)?;
-                manager
-                    .send_payload_at(index, pgn, priority, destination, payload, on_sent)
-                    .await
-            }
-        }
-    }
-    .await;
-
-    match result {
-        Ok(frame) => Ok(frame),
-        Err(SendPgnError::Send(err)) => Err(AddressSupervisorRunError::Send(err)),
-        Err(_rejected) => {
-            #[cfg(feature = "defmt")]
-            defmt::warn!("supervisor command rejected");
-            // dropped, and only visible under `defmt`. A rejection
-            // channel when a consumer needs programmatic feedback.
-            Ok(None)
-        }
-    }
 }

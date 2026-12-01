@@ -31,11 +31,11 @@ certification documents.
 - [x] ISO Commanded Address (65240): bounded BAM reception, disabled by default,
       exact NAME matching and normal address arbitration. Persistence belongs
       to the application; general ISO TP remains out of scope here.
-- [ ] Runtime: make Fast Packet TX progress without blocking RX. The current
-      maximum-size send includes 62 ms of inter-frame waits before RX resumes,
-      excluding driver time. Bound address-defence and command progress under
-      tested RX/TX loads; stop submitting frames once address loss is detected.
-      Document the limits for frames already queued in the driver.
+- [~] Runtime: both runners service RX between Fast Packet fragments and stop
+      submitting fragments after processing loss of the sending address. A due
+      fragment or an idle command queue gets a turn under sustained RX in
+      simulation. An in-flight driver send can still delay RX, and frames
+      already accepted by the driver cannot be recalled.
 - [ ] Keep network discovery under address supervision: reconcile devices by
       NAME, handle Cannot Claim and full buffers, and report duplicate NAMEs.
 - [ ] Expose useful queue-drop and session-exhaustion diagnostics, reusing the

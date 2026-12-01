@@ -8,9 +8,7 @@
 //! This implementation uses `tokio::sync::mpsc` channels.
 
 use core::fmt::Debug;
-use core::future::poll_fn;
 use core::task::{Context, Poll};
-use futures_util::{future::select, future::Either, pin_mut};
 use std::sync::Arc;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{channel, Receiver, Sender};
@@ -19,8 +17,7 @@ use crate::error::ClaimFault;
 use crate::infra::codec::traits::PgnData;
 use crate::protocol::management::address_claiming::engine::{ClaimEvent, ClaimStatus};
 use crate::protocol::management::address_supervisor::{
-    handle_command, AddressHandleError, AddressSupervisorRunError, ClaimedAddress,
-    SupervisorCommand,
+    runner, AddressHandleError, AddressSupervisorRunError, ClaimedAddress, SupervisorCommand,
 };
 use crate::protocol::management::{address_manager::AddressManager, iso_name::IsoName};
 use crate::protocol::transport::can_frame::CanFrame;
@@ -183,8 +180,8 @@ where
     C::Error: Debug,
     T: KorriTimer,
 {
-    /// Own the single `select` of the supervisor: wait, poll the engines
-    /// synchronously, execute, come back. No transition is ever cancelled.
+    /// Drive address claiming and application traffic. The runner does not
+    /// race a driver send against reception or a deadline.
     pub async fn drive(self) -> Result<(), AddressSupervisorRunError<C::Error>> {
         self.drive_with_claim_events(|_, _| {}).await
     }
@@ -193,101 +190,18 @@ where
     /// index and event after publishing its status. The callback must not block.
     pub async fn drive_with_claim_events(
         mut self,
-        mut on_event: impl FnMut(usize, ClaimEvent),
+        on_event: impl FnMut(usize, ClaimEvent),
     ) -> Result<(), AddressSupervisorRunError<C::Error>> {
-        let mut rx: Option<CanFrame> = None;
-        let mut local = None;
-        let mut loopback: [Option<CanFrame>; N] = [None; N];
-        // Rotates so one busy Controller Application cannot starve the others.
-        let mut next_command = 0usize;
-
-        loop {
-            let outputs = self.manager.poll_all(rx.as_ref(), local, &loopback);
-
-            // Published before the emission below: a lost address must stop
-            // producers now, not after an `await` on a possibly slow bus.
-            for (index, (claimed, output)) in self.claimed.iter().zip(&outputs).enumerate() {
-                claimed.set(Some(output.status));
-                if let Some(event) = output.event {
-                    on_event(index, event);
-                }
-            }
-
-            // The engines saw it first; the application gets it too, unfiltered.
-            // This `take` is also the "rx = None once consumed" the engine expects.
-            // A loopback was already forwarded when it was sent.
-            if let Some(frame) = rx.take() {
-                if local.is_none() {
-                    forward_frame(&mut self.frame_tx, frame);
-                }
-            }
-
-            let frame_tx = &mut self.frame_tx;
-            let wake_at_ms = self
-                .manager
-                .emit_all(&outputs, &mut loopback, &mut |frame| {
-                    forward_local(frame_tx, frame, N)
-                })
-                .await
-                .map_err(AddressSupervisorRunError::Send)?;
-
-            // A sibling's claim reaches the engines before the bus is read
-            // again, as the bus would have shown it to another device.
-            if let Some((index, frame)) = loopback
-                .iter_mut()
-                .enumerate()
-                .find_map(|(index, frame)| frame.take().map(|frame| (index, frame)))
-            {
-                rx = Some(frame);
-                local = Some(index);
-                continue;
-            }
-            local = None;
-
-            let mut command = None;
-            let mut closed_channel = None;
-
-            // Scoped: both futures borrow `self` and must die before
-            // `command_rx` is cleared or a command is executed.
-            {
-                let command_rx = &mut self.command_rx;
-                let command_future = poll_fn(|cx| poll_commands(command_rx, next_command, cx));
-                pin_mut!(command_future);
-
-                // `None` waits on the bus and on commands alone. It never means
-                // "done": a conflict must still be able to wake the engines.
-                let recv = self.manager.recv_until(wake_at_ms);
-                pin_mut!(recv);
-
-                // `select` polls its first argument first: a frame ready at
-                // the same instant as the deadline wins, as the engine wants.
-                match select(recv, command_future).await {
-                    Either::Left((frame, _)) => {
-                        rx = frame.map_err(AddressSupervisorRunError::Receive)?;
-                    }
-                    Either::Right(((index, received), _)) => match received {
-                        Some(cmd) => command = Some((index, cmd)),
-                        None => closed_channel = Some(index),
-                    },
-                }
-            }
-
-            // A closed channel returns `None` instantly and forever:
-            // drop it so the next round no longer polls it.
-            if let Some(index) = closed_channel {
-                self.command_rx[index] = None;
-            }
-
-            if let Some((index, cmd)) = command {
-                next_command = (index + 1) % N;
-                let frame_tx = &mut self.frame_tx;
-                rx = handle_command(&mut self.manager, index, cmd, &mut |frame| {
-                    forward_local(frame_tx, frame, N)
-                })
-                .await?;
-                local = rx.map(|_| index);
-            }
-        }
+        let command_rx = &mut self.command_rx;
+        let frame_tx = &mut self.frame_tx;
+        runner::drive(
+            &mut self.manager,
+            self.claimed.each_ref().map(Arc::as_ref),
+            |start, cx| poll_commands(command_rx, start, cx),
+            |frame| forward_frame(frame_tx, frame),
+            on_event,
+        )
+        .await
     }
 }
 
@@ -308,27 +222,22 @@ fn forward_frame(frame_tx: &mut Option<Sender<CanFrame>>, frame: CanFrame) {
     }
 }
 
-/// A local emission is bus traffic for the siblings' applications, which share
-/// `AddressFrames`. A lone Controller Application already knows what it sent.
-fn forward_local(frame_tx: &mut Option<Sender<CanFrame>>, frame: &CanFrame, controllers: usize) {
-    if controllers > 1 {
-        forward_frame(frame_tx, *frame);
-    }
-}
-
 /// First command ready, scanning from `start`, with the index of its channel.
-/// `(index, None)` reports a closed channel. Never ready without a channel.
+/// Ignore closed or absent channels.
 fn poll_commands(
     command_rx: &mut [Option<Receiver<SupervisorCommand>>],
     start: usize,
     cx: &mut Context<'_>,
-) -> Poll<(usize, Option<SupervisorCommand>)> {
+) -> Poll<(usize, SupervisorCommand)> {
     let count = command_rx.len();
     for offset in 0..count {
         let index = (start + offset) % count;
         if let Some(rx) = command_rx[index].as_mut() {
             if let Poll::Ready(received) = rx.poll_recv(cx) {
-                return Poll::Ready((index, received));
+                if let Some(command) = received {
+                    return Poll::Ready((index, command));
+                }
+                command_rx[index] = None;
             }
         }
     }

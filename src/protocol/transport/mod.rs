@@ -13,7 +13,10 @@ pub(crate) mod commanded_address;
 pub mod fast_packet;
 pub mod traits;
 
-/// Recommended minimal delay between two frames of the same Fast Packet message (ms).
+/// Nominal timer interval between Fast Packet fragments (ms).
+///
+/// This is a timer setting, not a physical minimum or a guarantee of spacing
+/// on the wire. The actual interval depends on timer resolution.
 ///
 /// The NMEA 2000 specification permits back-to-back frames, yet a 1–2 ms delay is
 /// recommended in practice to avoid saturating embedded CAN TX buffers (notably
