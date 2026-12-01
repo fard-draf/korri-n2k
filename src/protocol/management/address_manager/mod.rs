@@ -47,9 +47,14 @@ use crate::protocol::{
 /// so two local NAMEs aiming at the same address see each other's claims.
 ///
 /// The first claim and each Cannot Claim wait for a NAME-seeded delay of up to
-/// 153 ms; the arbitration window starts after the claim is sent. With either
-/// runtime, ISO Commanded Address reception is available as an opt-in via
-/// `with_commanded_address_rx`; general ISO Transport Protocol is not supported.
+/// 153 ms. The manager reads the clock after [`CanBus::send`] returns `Ok(())`.
+/// That reading starts arbitration for a new claim or the retry timer for the
+/// initial Cannot Claim. With a queued driver, this may be frame acceptance,
+/// not physical transmission.
+///
+/// With either runtime, ISO Commanded Address reception is available as an
+/// opt-in via `with_commanded_address_rx`; general ISO Transport Protocol is
+/// not supported.
 pub struct AddressManager<'a, C: CanBus, T: KorriTimer, const N: usize = 1> {
     can_bus: C,
     timer: T,
@@ -194,7 +199,7 @@ where
     /// Emit what `poll_all` decided, engine by engine, and return the nearest
     /// deadline. Each engine gets its `tx_sent` before any other poll, so none
     /// is ever polled with a send pending, which would drop its `rx`.
-    /// `on_sent` sees every frame once it reached the bus.
+    /// `on_sent` sees each frame after `CanBus::send` succeeds.
     #[cfg(any(feature = "embassy", feature = "tokio"))]
     pub(crate) async fn emit_all(
         &mut self,

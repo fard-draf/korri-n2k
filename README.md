@@ -72,7 +72,7 @@ let handle = parts.handle.expect("a command channel was provided");
 
 spawner.spawn(n2k_runner_task(parts.runner))?; // claims, defends, emits
 
-// Wait for acquisition, not just for the first claim frame to go out.
+// Wait for acquisition, not just for the first claim to be accepted by the driver.
 while handle.claimed_address().is_none() {
     Timer::after_millis(10).await;
 }
@@ -88,10 +88,13 @@ channel capacities (`0` opts out of a channel), and `parts.runner.drive()` is
 spawned with `tokio::spawn`. See the `address_claim` example.
 
 The first claim and each Cannot Claim wait 0–153 ms, computed from the NAME
-and rounded up to whole milliseconds. The 250 ms arbitration window starts
-only after the claim is sent. Defences and ordinary reclaims are not delayed.
-In `CannotClaim`, repeated requests share a pending response, and the retry
-still takes precedence 10 s after the initial Cannot Claim was sent.
+and rounded up to whole milliseconds. Defences and ordinary reclaims are not
+subject to this delay. `AddressManager` reads the clock after `CanBus::send`
+returns successfully. That reading starts the 250 ms arbitration window for a
+new claim or the 10 s retry timer for the initial Cannot Claim. A queued driver
+may have accepted the frame without physically transmitting it yet. In
+`CannotClaim`, repeated requests share a pending response without moving the
+retry deadline, and a due retry takes precedence.
 
 ### Receive ISO Commanded Address (optional)
 
@@ -105,10 +108,10 @@ to handle notifications. `index` follows controller construction order.
 `ClaimEvent::CommandedAddressAcquired(address)` is sent once after successful
 arbitration, never for receipt, a lost attempt or fallback. Hand it off to your
 application if it should persist the preference; the callback runs inline and
-must not block. An accepted command can supersede an unsent Cannot Claim.
-`ClaimEvent::NameConflict` is separate: an already held address stays usable,
-while a pending claim becomes silent (`ClaimStatus::NameConflict`), even before
-its first transmission.
+must not block. An accepted command can supersede a Cannot Claim that has not
+been handed to the driver. `ClaimEvent::NameConflict` is separate: an already
+held address stays usable, while a pending claim becomes silent
+(`ClaimStatus::NameConflict`), even before its first send.
 
 ## Choosing your PGNs
 

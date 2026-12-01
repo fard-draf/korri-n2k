@@ -77,6 +77,8 @@ fn run(engine: &mut AddressClaimEngine, bus: &mut ScriptedBus) -> Option<u8> {
         let sent = output.tx.is_some();
         if let Some(frame) = output.tx {
             bus.send(now_ms, &frame);
+            // The scripted send takes no time. On a real driver, read the clock
+            // again after a successful send before acknowledging it.
             output = engine.tx_sent(now_ms);
         }
 

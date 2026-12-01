@@ -1,13 +1,13 @@
 //! Claim without a runtime: [`AddressClaimEngine`] is synchronous and does no
 //! I/O. It takes a millisecond reading and an optional frame, and returns a
-//! [`ClaimOutput`]. A bare-metal main loop drives it with no executor or timer.
+//! [`ClaimOutput`]. A bare-metal main loop drives it without an executor.
 //! The first claim and each Cannot Claim use a NAME-seeded delay of
 //! 0.6 ms times a pseudo-random byte, rounded up to whole milliseconds.
 //! Keep polling for incoming frames during the delay. A same-NAME claim
-//! can stop the first attempt before it transmits; other NAMEs take part in
-//! arbitration only after the claim is sent. The first claim also answers
-//! any claim requests received during its wait. Defences and ordinary
-//! reclaims (including retries) do not wait.
+//! can stop the first attempt before the engine returns it for sending. Other
+//! NAMEs take part in arbitration once the send is acknowledged. The first
+//! claim also answers any claim requests received during its wait. Defences and
+//! ordinary reclaims (including retries) do not wait.
 //!
 //! [`AddressClaimEngine::tx_sent`] starts the 250 ms arbitration window or,
 //! after the initial Cannot Claim, the 10 s retry window. In Cannot Claim,
@@ -16,23 +16,24 @@
 //!
 //! ```rust,ignore
 //! loop {
-//!     let received = bus.try_recv(now_ms);
-//!     let mut output = engine.poll(now_ms, received.as_ref());
+//!     let received = bus.try_recv();
+//!     let mut output = engine.poll(clock.now_ms(), received.as_ref());
 //!
 //!     // Emit first: a request on the exact ms the window closes yields a
 //!     // defence frame *and* `Claimed`. Returning on status would drop it.
 //!     if let Some(frame) = output.tx {
-//!         bus.send(&frame);
-//!         output = engine.tx_sent(now_ms); // starts the timer
+//!         bus.send(&frame)?;
+//!         output = engine.tx_sent(clock.now_ms());
 //!     }
 //!     if let ClaimStatus::Claimed(address) = output.status {
-//!         return address;
+//!         return Ok(address);
 //!     }
 //!     // `wake_at_ms` is an upper bound, not a sleep order; `None` is not "done".
-//!     now_ms += match output.wake_at_ms {
-//!         Some(d) => d.saturating_sub(now_ms).clamp(1, TICK_MS),
+//!     let wait_ms = match output.wake_at_ms {
+//!         Some(d) => d.saturating_sub(clock.now_ms()).min(TICK_MS),
 //!         None => TICK_MS,
 //!     };
+//!     wait_for_rx_or_timeout(wait_ms);
 //! }
 //! ```
 //!
@@ -321,7 +322,9 @@ impl<'a> AddressClaimEngine<'a> {
     }
 
     /// Acknowledge a successful send, starting any timer that depends on it.
-    /// Call after emitting each `ClaimOutput::tx`.
+    /// After each successful send of `ClaimOutput::tx`, pass a fresh clock reading.
+    /// The address manager calls this after `CanBus::send` succeeds, which may
+    /// mean acceptance into a driver queue rather than physical transmission.
     pub fn tx_sent(&mut self, now_ms: u64) -> ClaimOutput {
         if self.tx_pending {
             match &mut self.state {
