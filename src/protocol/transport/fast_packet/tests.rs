@@ -22,7 +22,7 @@ fn test_roundtrip_15_bytes() {
     for frame_result in iter {
         let frame = frame_result.unwrap();
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 42, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             result = Some(msg);
             break;
@@ -51,7 +51,7 @@ fn test_roundtrip_max_payload() {
     for frame_result in iter {
         let frame = frame_result.unwrap();
         if let ProcessResult::MessageComplete(msg) =
-            assembler.process_frame(fake_timer_ms, pgn, 30, &frame.data)
+            assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
         {
             result = Some(msg);
             break;
@@ -64,48 +64,42 @@ fn test_roundtrip_max_payload() {
 }
 
 #[test]
-/// Interleaved sessions must remain independent.
+/// Interleaved sessions of two PGNs and two sources must remain independent: each
+/// stream completes exactly once, with its own bytes.
 fn test_roundtrip_with_interleaved_frames() {
-    let pgn = 129540;
     let fake_timer_ms: u64 = 10;
     let payload_a = [0xAA; 20];
     let payload_b = [
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
     ];
 
-    let builder_a = FastPacketBuilder::new(129540, 10, None, &payload_a);
-    let builder_b = FastPacketBuilder::new(129025, 20, None, &payload_b);
-
-    let mut iter_a = builder_a.build();
-    let mut iter_b = builder_b.build();
+    let mut iter_a = FastPacketBuilder::new(129540, 10, None, &payload_a).build();
+    let mut iter_b = FastPacketBuilder::new(129029, 20, None, &payload_b).build();
 
     let mut assembler = FastPacketAssembler::new();
+    let mut completed_a = None;
+    let mut completed_b = None;
 
-    // Interleave: A, B, A, B, A...
+    // Interleave: A, B, A, B, A... Each frame goes in under its own identifier.
     loop {
-        let mut done_a = false;
-        let mut done_b = false;
-
-        if let Some(frame_result) = iter_a.next() {
-            assembler.process_frame(fake_timer_ms, pgn, 10, &frame_result.unwrap().data);
-        } else {
-            done_a = true;
-        }
-
-        if let Some(frame_result) = iter_b.next() {
-            let result =
-                assembler.process_frame(fake_timer_ms, pgn, 20, &frame_result.unwrap().data);
-            if let ProcessResult::MessageComplete(msg) = result {
-                // Stream B completes first (shorter payload)
-                assert_eq!(msg.len, 15);
-                assert_eq!(&msg.payload[..15], &payload_b);
-            }
-        } else {
-            done_b = true;
-        }
-
-        if done_a && done_b {
+        let frame_a = iter_a.next();
+        let frame_b = iter_b.next();
+        if frame_a.is_none() && frame_b.is_none() {
             break;
         }
+        for (frame, slot) in [(frame_a, &mut completed_a), (frame_b, &mut completed_b)] {
+            let Some(frame) = frame else { continue };
+            let frame = frame.unwrap();
+            if let ProcessResult::MessageComplete(msg) =
+                assembler.process_frame(fake_timer_ms, frame.id, &frame.data[..frame.len])
+            {
+                assert!(slot.replace(msg).is_none(), "a stream completed twice");
+            }
+        }
     }
+
+    let msg_a = completed_a.expect("stream A must complete");
+    assert_eq!(&msg_a.payload[..msg_a.len], &payload_a);
+    let msg_b = completed_b.expect("stream B must complete");
+    assert_eq!(&msg_b.payload[..msg_b.len], &payload_b);
 }

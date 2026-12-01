@@ -120,6 +120,41 @@ instead of rejected.
   the same limit (see the 64-bit latitude and longitude of 129029).
 - **BREAKING**: `FastPacketAssembler::process_frame` now takes `now_ms: u64`
   instead of `u32`, matching `Clock::now_ms` and `AddressClaimEngine::poll`.
+- **BREAKING**: `FastPacketAssembler::process_frame(now_ms, id: CanId, data: &[u8])`
+  replaces `(now_ms, pgn, source_address, &[u8; 8])`. The PGN and the source
+  address come from the identifier, and `data` holds the bytes the frame
+  carries (`&frame.data[..frame.len]`), not an eight-byte buffer: the DLC used
+  to vanish before the assembler, so callers padded a short frame with `0xFF`
+  or zeros and a first frame of DLC 2 announcing ten bytes, then a
+  continuation of DLC 1, came out as a complete ten-byte message of padding.
+  A first frame must now carry `2 + min(size, 6)` bytes and a continuation
+  `1 + min(remaining, 7)`; a shorter frame is refused, and a last frame of DLC
+  below 8 that holds exactly what is left is accepted. A frame of no bytes or
+  of more than eight is refused. Do not pad any more.
+- **BREAKING**: the counters follow. `rejected_frames` also counts a first
+  frame shorter than it announces and a frame of 0 or more than 8 bytes;
+  `lost_fragments` also counts a continuation shorter than what the message
+  still needs, which drops its session like an out-of-sequence one.
+- **BREAKING**: the destination joins the session key of `FastPacketAssembler`:
+  `(source, PGN, destination, sequence ID)`. A source sending an addressed PGN
+  (126208, 126464, 126720) to two devices at once, with the same sequence ID,
+  used to have the two messages share one session, so one restarted the other
+  and at best a message was lost. `CompletedMessage` gains
+  `destination: Option<u8>`, `Some(address)` for a PDU1 PGN (the address of the
+  identifier, `Some(255)` for the global address) and `None` for a PDU2 PGN.
+  `None` and `Some(255)` both mean "for everybody". `CompletedMessage` is now
+  `#[non_exhaustive]`: only the assembler builds it, so match it with `..`.
+- `FastPacketAssembler` takes the continuations of a message in any order. The
+  first frame opens the session; each continuation is stored at its own offset
+  (`6 + 7 * (index - 1)`) and the message completes when every frame of it is
+  in, tracked by a 32-bit mask (223 bytes is 32 frames at most). Until now a
+  continuation that skipped ahead reset the session and the message was lost.
+  A frame that never comes shows as `expired_sessions` once the 500 ms timeout
+  has passed. A repeated continuation index, or one past the frames the first
+  frame announced, drops the session and counts as a `lost_fragments`: that
+  counter no longer includes a continuation that merely skips ahead. A first
+  frame with the key of an open session still restarts it. A continuation
+  arriving before its first frame is still ignored.
 - **BREAKING**: `canboat.json` is CANboat v9.1.0. Every generated type follows
   it; the entries below are the ones a caller is likely to hit.
 - **BREAKING**: one-bit yes/no fields use `YesNo1bit` instead of `YesNo`. In
@@ -189,6 +224,17 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- `FastPacketAssembler` drops an open session when a first frame identifies
+  the same key but is truncated or announces an impossible size (0 or more
+  than 223 bytes). The frame counts as rejected and delivers nothing, so later
+  continuations cannot complete a message with bytes from both transmissions.
+  Other sessions are unchanged.
+- `FastPacketAssembler`: a message of six bytes or less now drops the open
+  session of the same key (source, PGN, destination, sequence ID). The short
+  message was delivered at once and left the long one open, so its old
+  continuations still completed it after its replacement and its slot stayed
+  taken until the timeout, which a pool of one turned into a refused message.
+  The short message still takes no slot and is accepted with the pool full.
 - The generator treated CANboat's `Fallback` entries as real messages. A
   fallback is a catch-all for a whole PGN range and takes the number of the
   first PGN of that range, so 59392 (ISO Acknowledgement) was generated twice

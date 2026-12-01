@@ -1,6 +1,7 @@
 //! NMEA 2000 Fast Packet assembler: rebuilds application messages by
 //! aggregating the CAN frames of a multi-packet session.
 use super::{FAST_PACKET_PGNS, MAX_FAST_PACKET_PAYLOAD};
+use crate::protocol::transport::can_id::CanId;
 
 //==================================================================================Constants
 
@@ -16,6 +17,12 @@ const FIRST_FRAME_PAYLOAD: usize = 6;
 
 /// Useful bytes a continuation frame carries, after the sequence header.
 const CONTINUATION_PAYLOAD: usize = 7;
+
+/// Frames of a message of `size` bytes, more than `FIRST_FRAME_PAYLOAD`: the first,
+/// then seven bytes each, the last one holding what is left. At most 32 (223 bytes).
+fn frame_count(size: usize) -> usize {
+    1 + (size - FIRST_FRAME_PAYLOAD).div_ceil(CONTINUATION_PAYLOAD)
+}
 
 //==================================================================================Enums and Structs
 // TODO: pass the completed message as an out-parameter of `process_frame` instead of
@@ -35,12 +42,20 @@ pub enum ProcessResult {
 
 /// Safe container returning a reassembled message without exposing
 /// the assembler's internal buffer.
+///
+/// `#[non_exhaustive]`: only the assembler builds one, and metadata may be added.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CompletedMessage {
     /// Reassembled payload.
     pub payload: [u8; MAX_FAST_PACKET_PAYLOAD],
     /// Effective message length (number of valid bytes).
     pub len: usize,
+    /// Destination address carried by the identifier of an addressed PGN (PDU1,
+    /// such as 126208, 126464 and 126720); `None` for a PDU2 PGN, which has none.
+    /// `None` and `Some(255)` (PDU1 sent to the global address) both mean "for
+    /// everybody"; compare with your own address only on `Some(address)` below 255.
+    pub destination: Option<u8>,
 }
 
 /// Possible states for a reassembly session.
@@ -55,12 +70,13 @@ enum SessionState {
 struct FastPacketSession {
     state: SessionState,
     source_address: u8,
+    destination: Option<u8>,
     pgn: u32,
     sequence_id: u8,
     buffer: [u8; MAX_FAST_PACKET_PAYLOAD],
     expected_size: usize,
-    current_size: usize,
-    last_frame_index: u8,
+    /// Bit `n` is set once frame `n` (0 = the first) has been stored.
+    received_frames: u32,
     last_seen_ms: u64,
 }
 
@@ -70,12 +86,12 @@ impl FastPacketSession {
         Self {
             state: SessionState::Inactive,
             source_address: 0,
+            destination: None,
             pgn: 0,
             sequence_id: 0,
             buffer: [0; MAX_FAST_PACKET_PAYLOAD],
             expected_size: 0,
-            current_size: 0,
-            last_frame_index: 0,
+            received_frames: 0,
             last_seen_ms: 0,
         }
     }
@@ -86,8 +102,7 @@ impl FastPacketSession {
         self.pgn = 0;
         self.sequence_id = 0;
         self.expected_size = 0;
-        self.current_size = 0;
-        self.last_frame_index = 0;
+        self.received_frames = 0;
     }
 
     fn is_free(&self, now_ms: u64) -> bool {
@@ -104,14 +119,18 @@ impl FastPacketSession {
 /// Main assembler: owns a fixed pool of reusable sessions, `SESSIONS` of them
 /// (4 by default; `with_pool` takes another size). Each one holds a 223-byte buffer.
 ///
-/// A session is keyed by `(source address, PGN, sequence ID)`, so a sender can
-/// interleave messages of one PGN. A first frame with the key of a session
-/// already open restarts it.
+/// A session is keyed by `(source address, PGN, destination, sequence ID)`, the
+/// destination being the one of the identifier (`None` for a PDU2 PGN). A sender
+/// can interleave messages of one PGN, and addressed PGNs (126208, 126464, 126720)
+/// it sends to two devices at once stay apart. A first frame with the key of a
+/// session already open replaces it, or drops it if the first frame is truncated
+/// or announces a size outside `1..=223`.
+/// The continuations that follow may arrive in any order, and the message completes
+/// when every frame of it has. A repeated continuation drops the session.
 ///
 /// Limits: the messages a source aborts, each with a different sequence ID, hold
 /// one slot apiece until `SESSION_TIMEOUT_MS` has passed, and a full pool refuses
-/// the next one. The destination is not part of the key, so addressed PGNs
-/// (126208, 126464, 126720) sent by one source to two devices at once share it.
+/// the next one.
 #[derive(Debug, Copy, Clone)]
 pub struct FastPacketAssembler<const SESSIONS: usize = DEFAULT_SESSIONS> {
     sessions: [FastPacketSession; SESSIONS],
@@ -173,8 +192,8 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     //==================================================================================Diagnostics
     //
     // All counters are cumulative and never reset. `rejected_frames` and
-    // `unknown_pgn` say the assembler was handed traffic it does not deal with; the
-    // other three say a message was lost and should stay at zero on a healthy bus.
+    // `unknown_pgn` describe invalid or unsupported input; the other three
+    // describe lost messages and should stay at zero on a healthy bus.
 
     /// Incomplete sessions reclaimed after going `SESSION_TIMEOUT_MS` without a
     /// new fragment. Each one is a message that will never be delivered.
@@ -187,15 +206,23 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
         self.pool_exhausted
     }
 
-    /// First frames announcing a size of zero, or one above
-    /// `MAX_FAST_PACKET_PAYLOAD`. Not a loss: no Fast Packet can carry that, so
-    /// the frame is not one this assembler handles.
+    /// Frames this assembler cannot take for Fast Packet: a first frame announcing
+    /// a size of zero or one above `MAX_FAST_PACKET_PAYLOAD`, or carrying fewer
+    /// bytes than its header or announced size requires, and a frame of no bytes
+    /// or of more than eight. A first frame that identifies a session but is
+    /// truncated or announces an impossible size drops only that session.
     pub fn rejected_frames(&self) -> u32 {
         self.rejected_frames
     }
 
-    /// Continuation frames dropped because they arrived out of sequence or
-    /// belonged to no live session. Each one leaves a message incomplete.
+    /// Continuation frames dropped because their index was already stored (a
+    /// duplicate) or past the frames the first frame announced, because they
+    /// belonged to no live session (never opened, or expired), or because they
+    /// carried fewer bytes than their slice of the message (its DLC is shorter
+    /// than `1 + min(bytes of that frame, 7)`). A duplicate, an impossible index or
+    /// a short frame also drops the session it hit. A continuation that skips ahead
+    /// is not a loss: it is kept, and a frame that never comes shows as
+    /// `expired_sessions`. Each one leaves a message incomplete.
     pub fn lost_fragments(&self) -> u32 {
         self.lost_fragments
     }
@@ -210,60 +237,77 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
     //==================================================================================Process Functions
     /// Process a CAN frame that may belong to a Fast Packet session.
     ///
-    /// * `source_address` – logical address of the sender (part of the session
-    ///   key, with the PGN and the sequence ID)
-    /// * `data` – raw 8-byte payload of the received CAN frame
+    /// * `id` – identifier of the received frame: its PGN, source address and
+    ///   destination (the session key, with the sequence ID)
+    /// * `data` – the bytes the frame carries, as many as its DLC says, no more
+    ///   (`&frame.data[..frame.len]`). Do not pad: the length is how a frame that
+    ///   lost its tail is told from a short last frame.
+    ///
+    /// A first frame must carry `2 + min(size, 6)` bytes, a continuation
+    /// `1 + min(bytes of its slice, 7)`: a shorter one is refused, never completed with
+    /// bytes that did not arrive. A last frame of DLC below 8 is fine when it
+    /// holds exactly what is left.
     ///
     /// Returns a `ProcessResult` indicating whether the frame was ignored,
     /// consumed, or completed the message. A PGN outside the table is ignored.
-    pub fn process_frame(
-        &mut self,
-        now_ms: u64,
-        pgn: u32,
-        source_address: u8,
-        data: &[u8; 8],
-    ) -> ProcessResult {
+    pub fn process_frame(&mut self, now_ms: u64, id: CanId, data: &[u8]) -> ProcessResult {
+        let pgn = id.pgn();
+        let source_address = id.source_address();
+        let destination = id.destination();
         if !self.handles(pgn) {
             self.unknown_pgn += 1;
             return ProcessResult::Ignored;
         }
 
+        // A classic CAN frame carries 0 to 8 bytes, and a Fast Packet frame at least
+        // its header byte.
+        if data.is_empty() || data.len() > 8 {
+            self.rejected_frames += 1;
+            return ProcessResult::Ignored;
+        }
+
         let frame_index = data[0] & 0x1F;
         let sequence_id = (data[0] >> 5) & 0x07;
+        let matches_key = |s: &FastPacketSession| {
+            s.state == SessionState::InProgress
+                && s.source_address == source_address
+                && s.destination == destination
+                && s.pgn == pgn
+                && s.sequence_id == sequence_id
+        };
 
         if frame_index == 0 {
-            // First frame: carries the total expected size.
-            let expected_size = data[1] as usize;
-
-            if !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size) {
-                self.rejected_frames += 1;
-                return ProcessResult::Ignored;
-            }
-
-            // A payload of six bytes or less rides entirely in this frame, so there
-            // is no continuation to wait for. Deliver it without touching the
-            // session pool: canboat declares such Fast Packets (130824 announces two
-            // bytes) and a live bus sends them at rate.
-            if expected_size <= FIRST_FRAME_PAYLOAD {
+            // First frame: carries the total expected size, then up to six bytes.
+            let expected_size = data.get(1).copied().unwrap_or(0) as usize;
+            let invalid = !(1..=MAX_FAST_PACKET_PAYLOAD).contains(&expected_size)
+                || data.len() < 2 + expected_size.min(FIRST_FRAME_PAYLOAD);
+            let matching_session = self.sessions.iter().position(matches_key);
+            if invalid || expected_size <= FIRST_FRAME_PAYLOAD {
+                // Neither needs a slot, but keeping an old session could mix its
+                // bytes with continuations of the new message.
+                if let Some(index) = matching_session {
+                    let stale = &mut self.sessions[index];
+                    if stale.is_expired(now_ms) {
+                        self.expired_sessions += 1;
+                    }
+                    stale.reset();
+                }
+                if invalid {
+                    self.rejected_frames += 1;
+                    return ProcessResult::Ignored;
+                }
                 let mut payload = [0; MAX_FAST_PACKET_PAYLOAD];
                 payload[..expected_size].copy_from_slice(&data[2..2 + expected_size]);
                 return ProcessResult::MessageComplete(CompletedMessage {
                     payload,
                     len: expected_size,
+                    destination,
                 });
             }
 
             // A first frame with the key of a session already open restarts that
             // session: the sender started the message over, or sent it twice.
-            let session_index = self
-                .sessions
-                .iter()
-                .position(|s| {
-                    s.state == SessionState::InProgress
-                        && s.source_address == source_address
-                        && s.pgn == pgn
-                        && s.sequence_id == sequence_id
-                })
+            let session_index = matching_session
                 .or_else(|| {
                     self.sessions
                         .iter()
@@ -280,14 +324,15 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                 // Initialize the session.
                 session.state = SessionState::InProgress;
                 session.source_address = source_address;
+                session.destination = destination;
                 session.expected_size = expected_size;
                 session.sequence_id = sequence_id;
-                session.last_frame_index = 0;
                 session.pgn = pgn;
                 session.last_seen_ms = now_ms;
 
-                session.buffer[0..FIRST_FRAME_PAYLOAD].copy_from_slice(&data[2..]);
-                session.current_size = FIRST_FRAME_PAYLOAD;
+                session.buffer[0..FIRST_FRAME_PAYLOAD]
+                    .copy_from_slice(&data[2..2 + FIRST_FRAME_PAYLOAD]);
+                session.received_frames = 1;
 
                 return ProcessResult::FragmentConsumed;
             } else {
@@ -296,33 +341,35 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
             }
         } else {
             // Continuation frame.
-            if let Some(session) = self.sessions.iter_mut().find(|s| {
-                s.state == SessionState::InProgress
-                    && s.pgn == pgn
-                    && s.source_address == source_address
-                    && s.sequence_id == sequence_id
-                    && !s.is_expired(now_ms)
-            }) {
-                if frame_index != session.last_frame_index.wrapping_add(1) {
+            if let Some(session) = self
+                .sessions
+                .iter_mut()
+                .find(|s| matches_key(s) && !s.is_expired(now_ms))
+            {
+                // The first frame fixed the frame count: an index past it, or one
+                // already stored (a duplicate), cannot belong to this message.
+                let frame = frame_index as usize;
+                let frames = frame_count(session.expected_size);
+                if frame >= frames || session.received_frames & (1 << frame) != 0 {
                     session.reset();
                     self.lost_fragments += 1;
                     return ProcessResult::Ignored;
                 }
 
-                session.last_frame_index = frame_index;
+                let offset = FIRST_FRAME_PAYLOAD + CONTINUATION_PAYLOAD * (frame - 1);
+                let copy_len = (session.expected_size - offset).min(CONTINUATION_PAYLOAD);
+
+                if data.len() < 1 + copy_len {
+                    session.reset();
+                    self.lost_fragments += 1;
+                    return ProcessResult::Ignored;
+                }
+
+                session.buffer[offset..offset + copy_len].copy_from_slice(&data[1..1 + copy_len]);
+                session.received_frames |= 1 << frame;
                 session.last_seen_ms = now_ms;
 
-                let bytes_needed = session.expected_size - session.current_size;
-                let copy_len = bytes_needed.min(CONTINUATION_PAYLOAD);
-
-                let data_slice = &data[1..(1 + copy_len)];
-                let buffer_slice =
-                    &mut session.buffer[session.current_size..(session.current_size + copy_len)];
-
-                buffer_slice.copy_from_slice(data_slice);
-                session.current_size += copy_len;
-
-                if session.current_size >= session.expected_size {
+                if session.received_frames == u32::MAX >> (32 - frames) {
                     // Copy the complete message into a dedicated return structure.
                     let mut payload_buffer = [0; MAX_FAST_PACKET_PAYLOAD];
                     let payload_len = session.expected_size;
@@ -331,6 +378,7 @@ impl<const SESSIONS: usize> FastPacketAssembler<SESSIONS> {
                     let completed_message = CompletedMessage {
                         payload: payload_buffer,
                         len: payload_len,
+                        destination: session.destination,
                     };
 
                     // Release the session for future messages.
