@@ -880,6 +880,54 @@ fn test_continuous_requests_from_unclaimed_do_not_starve_the_first_claim() {
 }
 
 #[test]
+fn non_global_claim_does_not_affect_arbitration() {
+    let preferred = 42;
+    let strategy = AddressClaimStrategy::Fixed { preferred };
+    let my_name = IsoName::from_raw(2);
+    let mut engine = TestEngine(AddressClaimEngine::new(my_name, strategy).unwrap());
+    let my_claim = build_address_claim_frame(my_name, preferred);
+    let peer_claim = build_address_claim_frame(IsoName::from_raw(1), preferred);
+    let non_global_claim = CanFrame {
+        id: CanIdBuilder::new(CLAIM_PGN_60928, preferred)
+            .to_destination(7)
+            .with_priority(peer_claim.id.priority())
+            .build()
+            .unwrap(),
+        ..peer_claim
+    };
+    let deadline_ms = CLAIM_DELAY_MS as u64;
+
+    assert_eq!(
+        engine.poll(0, None),
+        claiming(my_claim, preferred, deadline_ms)
+    );
+    assert_eq!(
+        engine.poll(1, Some(&non_global_claim)),
+        waiting_claim(preferred, deadline_ms)
+    );
+    assert_eq!(engine.poll(deadline_ms, None), claimed(preferred));
+    assert_eq!(
+        engine.poll(deadline_ms + 1, Some(&non_global_claim)),
+        claimed(preferred)
+    );
+
+    let directed_request = build_request_frame(preferred, CLAIM_PGN_60928, REQUEST_PGN_LEN);
+    assert_eq!(
+        engine.poll(deadline_ms + 2, Some(&directed_request)),
+        defending(my_claim, preferred)
+    );
+
+    let now_ms = deadline_ms + 3;
+    assert_eq!(
+        engine.poll(now_ms, Some(&peer_claim)),
+        cannot_claim(
+            Some(build_address_claim_frame(my_name, NULL_ADDR_254)),
+            now_ms + CANNOT_CLAIM_RETRY_DELAY_MS as u64,
+        )
+    );
+}
+
+#[test]
 fn test_iso_request_while_claiming_resends_current_claim() {
     let my_preferred = ADDR_1;
     let my_strategy = AddressClaimStrategy::Arbitrary {

@@ -95,9 +95,6 @@ impl<'a> AddressRequester<'a> {
                     return Ok(RequestAction::Wait(remaining_ms as u32));
                 };
 
-                if frame.id.pgn() != addr_mgmt_pgns::CLAIM_PGN_60928 {
-                    return Ok(RequestAction::Wait(remaining_ms as u32));
-                }
                 let Ok(name) = extract_name_from_claim(frame) else {
                     return Ok(RequestAction::Wait(remaining_ms as u32));
                 };
@@ -165,6 +162,44 @@ mod tests {
                 requester.poll(0, None),
                 Err(ClaimFault::RequestAddressClaimErr)
             ));
+        }
+    }
+
+    #[test]
+    fn non_global_claim_is_not_listed() {
+        let source = 42;
+        let name = IsoName::from_raw(1);
+        let empty_slot = (0, IsoName::from_raw(0));
+        for (destination, expected_count, expected_device) in
+            [(address::GLOBAL, 1, (source, name)), (7, 0, empty_slot)]
+        {
+            let mut devices = [empty_slot];
+            let mut requester = AddressRequester::new(17, &mut devices);
+            assert!(matches!(
+                requester.poll(0, None),
+                Ok(RequestAction::Send(_))
+            ));
+            requester.tx_sent(0);
+
+            let claim = CanFrame {
+                id: CanId::builder(addr_mgmt_pgns::CLAIM_PGN_60928, source)
+                    .to_destination(destination)
+                    .with_priority(6)
+                    .build()
+                    .unwrap(),
+                data: name.raw().to_le_bytes(),
+                len: 8,
+            };
+            assert!(matches!(
+                requester.poll(1, Some(&claim)),
+                Ok(RequestAction::Wait(_))
+            ));
+            let Ok(RequestAction::Done(count)) = requester.poll(REQUEST_DELAY_MS as u64, None)
+            else {
+                panic!("discovery did not finish");
+            };
+            assert_eq!(count, expected_count, "destination {destination}");
+            assert_eq!(devices[0], expected_device);
         }
     }
 

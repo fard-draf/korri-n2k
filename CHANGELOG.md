@@ -224,6 +224,9 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- Address arbitration and network discovery ignore Address Claim frames
+  (PGN 60928) sent to a non-global destination. ISO Requests (PGN 59904)
+  for Address Claim directed to the local address still get a global response.
 - `FastPacketAssembler` drops an open session when a first frame identifies
   the same key but is truncated or announces an impossible size (0 or more
   than 223 bytes). The frame counts as rejected and delivers nothing, so later
