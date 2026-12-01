@@ -12,6 +12,16 @@ upstream: renamed lookups, corrected layouts, new variants. The engine gains
 instead of rejected.
 
 ### Added
+- Opt-in ISO Commanded Address (PGN 65240) reception with `embassy` or `tokio`:
+  `AddressManager::with_commanded_address_rx()` enables one global BAM receive
+  session per manager, independent of the PGN manifest. The exact NAME selects
+  one Controller Application. A command does not interrupt an ongoing claim;
+  a lost commanded attempt falls back to the configured strategy. There is no
+  Commanded Address BAM transmission.
+- `AddressRunner::drive_with_claim_events` in both runtimes. Applications can
+  persist a commanded preference on `ClaimEvent::CommandedAddressAcquired`, sent
+  once after arbitration succeeds. `ClaimEvent::NameConflict` independently
+  reports a same-NAME claim from the bus, including while an address stays held.
 - PGN 59392, ISO Acknowledgement, in the default and full manifests. Nothing
   sends it yet: answering a Request with a NAK is not part of this change.
 - `MinLength` support. A payload shorter than `Length` but at least
@@ -72,6 +82,16 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `ClaimStatus` gains `NameConflict`; handle it in exhaustive
+  matches. A pending attempt with an external duplicate NAME becomes silent,
+  without sending Cannot Claim. A held address is retained and defended at most
+  once per 250 ms against same-NAME claims. Same-NAME Cannot Claim frames (SA 254)
+  do not trigger either behavior.
+- **BREAKING**: `ClaimOutput` gains `event: Option<ClaimEvent>`; use `..` in
+  destructuring matches or handle the new field. `ClaimRelation::OwnClaim`
+  becomes `SameName` for bus traffic. Bare-metal drivers must feed known local
+  echoes to `AddressClaimEngine::poll_local`, not `poll`; supervisor drivers
+  must not return their own transmit echoes from `CanBus::recv`.
 - Every Fast Packet frame `FastPacketBuilder` emits now has DLC 8, its unused
   bytes 0xFF. The last frame, and the single frame of a short Fast Packet PGN,
   used to carry only the bytes in use (DLC 7 for the last frame of a 26-byte

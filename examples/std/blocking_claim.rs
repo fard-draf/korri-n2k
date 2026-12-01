@@ -83,7 +83,7 @@ fn run(engine: &mut AddressClaimEngine, bus: &mut ScriptedBus) -> Option<u8> {
             ClaimStatus::Claimed(address) => return Some(address),
             // This example gives up here; a long-running node would instead wait
             // for `wake_at_ms` and let the engine retry the whole campaign.
-            ClaimStatus::CannotClaim => return None,
+            ClaimStatus::CannotClaim | ClaimStatus::NameConflict => return None,
             ClaimStatus::Claiming(_) => {}
         }
 

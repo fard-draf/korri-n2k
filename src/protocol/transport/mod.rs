@@ -8,6 +8,8 @@
 
 pub mod can_frame;
 pub mod can_id;
+#[cfg(any(test, feature = "embassy", feature = "tokio"))]
+pub(crate) mod commanded_address;
 pub mod fast_packet;
 pub mod traits;
 

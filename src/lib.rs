@@ -35,7 +35,8 @@
 //! # Limits
 //!
 //! - Fast Packet reassembly is not wired into the receive path.
-//! - No ISO Transport Protocol (60160, 60416) and no ISO Commanded Address (65240).
+//! - ISO Transport Protocol is not supported in general. With a runtime, only
+//!   opt-in global BAM reception of ISO Commanded Address (65240) is supported.
 //! - No pseudo-random delay before a claim: nodes starting together collide.
 //! - PGNs with runtime-sized fields or several repeating groups are not
 //!   generated (126208); repeating groups without a counter (126464, 129796,

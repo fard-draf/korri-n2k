@@ -83,7 +83,19 @@
 //! shared `AddressFrames`, Fast Packet fragments included, so each application
 //! sees its siblings' traffic. Only a payload sent as a single frame is looped
 //! back to the claim engines, a short Fast Packet included; a multi-frame Fast
-//! Packet is not. The engines ignore every PGN but claims and requests.
+//! Packet is not.
+//!
+//! # Claim events and Commanded Address
+//!
+//! Call `AddressRunner::drive_with_claim_events(|index, event| ...)` in either
+//! runtime to observe [`ClaimEvent`](crate::protocol::management::address_claiming::engine::ClaimEvent)
+//! for a Controller Application in construction order. The callback runs inline,
+//! after publishing its claim status. Keep it short and non-blocking; hand off
+//! any storage I/O to the application. Plain `drive()` ignores events.
+//!
+//! `AddressManager::with_commanded_address_rx()` opts into global BAM reception
+//! for PGN 65240, without `full-pgns`. Enable it only on a trusted bus. The
+//! runner does not persist a new address or implement Commanded Address TX.
 //!
 //! # Receiving
 //!
@@ -191,6 +203,7 @@ pub struct ClaimedAddress(AtomicU16);
 
 const STATUS_CLAIMING: u16 = 0x0100;
 const STATUS_CANNOT_CLAIM: u16 = 0x0200;
+const STATUS_NAME_CONFLICT: u16 = 0x0300;
 const STATUS_UNAVAILABLE: u16 = u16::MAX;
 
 impl Default for ClaimedAddress {
@@ -215,6 +228,7 @@ impl ClaimedAddress {
         match self.0.load(Ordering::Relaxed) {
             STATUS_UNAVAILABLE => None,
             STATUS_CANNOT_CLAIM => Some(ClaimStatus::CannotClaim),
+            STATUS_NAME_CONFLICT => Some(ClaimStatus::NameConflict),
             encoded if encoded & STATUS_CLAIMING != 0 => Some(ClaimStatus::Claiming(encoded as u8)),
             address => Some(ClaimStatus::Claimed(address as u8)),
         }
@@ -226,6 +240,7 @@ impl ClaimedAddress {
             Some(ClaimStatus::Claiming(address)) => STATUS_CLAIMING | u16::from(address),
             Some(ClaimStatus::Claimed(address)) => u16::from(address),
             Some(ClaimStatus::CannotClaim) => STATUS_CANNOT_CLAIM,
+            Some(ClaimStatus::NameConflict) => STATUS_NAME_CONFLICT,
             None => STATUS_UNAVAILABLE,
         };
         self.0.store(encoded, Ordering::Relaxed);
