@@ -244,6 +244,18 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- The first Address Claim and each Cannot Claim now wait 0–153 ms (0.6 ms
+  times a NAME-seeded pseudo-random byte, rounded up). When the wait is
+  nonzero, the engine returns `wake_at_ms` instead of an immediate `tx`.
+  A same-NAME claim can stop the first attempt before it is handed to the
+  driver; different NAMEs arbitrate only after the send is acknowledged.
+  Defences and ordinary reclaims are immediate, including claims on retry.
+  The 250 ms arbitration window and the Cannot Claim retry timer still
+  start at `tx_sent`, which the manager calls after `CanBus::send` succeeds
+  (driver acceptance, not necessarily physical transmission). Cannot Claim
+  requests share a pending response; the retry deadline stays fixed, and a
+  due retry or an accepted Commanded Address supersedes a Cannot Claim that
+  has not been handed to the driver.
 - Address arbitration and network discovery ignore Address Claim frames
   (PGN 60928) sent to a non-global destination. ISO Requests (PGN 59904)
   for Address Claim directed to the local address still get a global response.

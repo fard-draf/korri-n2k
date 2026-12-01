@@ -75,11 +75,19 @@ fn commanded_address_rx_is_opt_in_and_routes_to_one_exact_name() {
         if enabled {
             manager = manager.with_commanded_address_rx();
         }
-        manager.poll_all(None, None, &[None; 2]);
-        for engine in &mut manager.engines {
-            engine.tx_sent(0);
+        // Let both initial send deadlines elapse, then acknowledge both sends.
+        let waiting = manager.poll_all(None, None, &[None; 2]);
+        manager.timer.0 = waiting
+            .iter()
+            .filter_map(|output| output.wake_at_ms)
+            .max()
+            .unwrap_or(0);
+        let outputs = manager.poll_all(None, None, &[None; 2]);
+        for (engine, output) in manager.engines.iter_mut().zip(outputs) {
+            assert!(output.tx.is_some());
+            engine.tx_sent(manager.timer.0);
         }
-        manager.timer.0 = claim_delay;
+        manager.timer.0 += claim_delay;
         let held = manager.poll_all(None, None, &[None; 2]);
         assert_eq!(
             held.map(|output| output.status),

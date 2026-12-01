@@ -212,6 +212,8 @@ async fn winning_sibling_loopback_prevents_commanded_address_acquisition() {
             observed.push(target.claim_status());
         };
 
+        step(); // schedule the initial claims
+        now.set(153); // all initial send deadlines have passed
         step(); // enter the first send
         for (name, address) in [(NAME, 42), (winner, 80), (requester, 43)] {
             step();
@@ -222,11 +224,13 @@ async fn winning_sibling_loopback_prevents_commanded_address_acquisition() {
         }
 
         // The stronger external claimant goes away; the sister retries 80 later.
-        now.set(1);
+        now.set(now.get() + 1);
         host.send(&build_address_claim_frame(IsoName::from_raw(1), 80))
             .await
             .unwrap();
-        step();
+        step(); // schedule Cannot Claim
+        now.set(now.get() + 153);
+        step(); // enter the send
         step();
         assert_eq!(
             host.try_recv(),

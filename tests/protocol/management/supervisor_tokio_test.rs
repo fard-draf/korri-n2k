@@ -22,8 +22,8 @@ const AAC_NAME: u64 = 0xF234_5678_90AB_CDEF;
 const FIXED_NAME: u64 = 0x7234_5678_90AB_CDEF;
 const PREFERRED: u8 = 142;
 
-/// Long enough for a 250 ms claim window to close.
-const CLAIM_SETTLED_MS: u64 = 400;
+/// Allow up to 153 ms before first TX, then 250 ms for arbitration.
+const CLAIM_SETTLED_MS: u64 = 450;
 
 struct SlowSendBus {
     inner: MockCanBus,
@@ -100,7 +100,7 @@ async fn supervisor_claims_then_sends_a_pgn() {
 
 #[tokio::test(start_paused = true)]
 async fn claim_timer_starts_after_slow_send() {
-    let (dut_bus, _host_bus) = MockCanBus::create_pair();
+    let (dut_bus, mut host_bus) = MockCanBus::create_pair();
     let manager = AddressManager::new(
         SlowSendBus { inner: dut_bus },
         MockTimer::new(),
@@ -114,10 +114,12 @@ async fn claim_timer_starts_after_slow_send() {
     let handle = parts.handle.expect("command channel requested");
     let runner = tokio::spawn(parts.runner.drive());
 
-    sleep(Duration::from_millis(350)).await;
+    let claim = next_frame(&mut host_bus).await;
+    assert_eq!(claim.id.source_address(), PREFERRED);
+    sleep(Duration::from_millis(249)).await;
     assert_eq!(handle.claimed_address(), None);
 
-    sleep(Duration::from_millis(201)).await;
+    sleep(Duration::from_millis(2)).await;
     assert_eq!(handle.claimed_address(), Some(PREFERRED));
 
     runner.abort();
@@ -302,14 +304,11 @@ async fn raw_frame_longer_than_eight_bytes_is_rejected() {
 
 #[tokio::test]
 async fn supervisor_exits_on_can_bus_error() {
-    let (dut_bus, host_bus) = MockCanBus::create_pair();
+    let (dut_bus, mut host_bus) = MockCanBus::create_pair();
     let parts = service(dut_bus, 4, 4).into_parts();
 
-    // Dropping the host closes the underlying channel in both directions.
-    drop(host_bus);
-
-    // The very first thing the runner does is emit a claim, so the bus error
-    // surfaces there, unwrapped, exactly as the driver reported it.
+    // Refuse the first TX without also causing a receive error during its delay.
+    host_bus.close_receive().await;
     let result = parts.runner.drive().await;
     assert!(matches!(result, Err(AddressSupervisorRunError::Send(()))));
 }

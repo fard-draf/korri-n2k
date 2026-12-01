@@ -22,15 +22,15 @@ Keep this implementation order, adding regression tests and HIL scenarios as
 fixes land. These corrections do not depend on completing ISO TP or obtaining
 certification documents.
 
-- [ ] Fast Packet RX: use the actual DLC, include destination in the session
+- [x] Fast Packet RX: use the actual DLC, include destination in the session
       key, and handle reordered fragments, duplicates and session restarts.
-      Verify timeouts, exhausted pools and complete payloads, not only counters.
-- [ ] Address Claim: handle duplicate NAMEs, ignore non-global claims and add
-      the NAME-seeded pseudo-random delay before the first claim and Cannot
-      Claim, with non-blocking deadlines and timing tests.
-- [ ] ISO Commanded Address (65240): bounded BAM reception, disabled by default,
-      exact NAME matching and normal address arbitration. Leave persistence to
-      the application; do not wait for general ISO TP support.
+      Tests cover timeouts, exhausted pools and complete payloads.
+- [x] Address Claim: handle duplicate NAMEs, ignore non-global claims and use
+      a NAME-seeded delay before the first claim and each Cannot Claim, with
+      non-blocking deadlines and simulated-clock tests.
+- [x] ISO Commanded Address (65240): bounded BAM reception, disabled by default,
+      exact NAME matching and normal address arbitration. Persistence belongs
+      to the application; general ISO TP remains out of scope here.
 - [ ] Runtime: make Fast Packet TX progress without blocking RX. The current
       maximum-size send includes 62 ms of inter-frame waits before RX resumes,
       excluding driver time. Bound address-defence and command progress under
