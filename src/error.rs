@@ -33,22 +33,6 @@ pub enum CanIdBuildError {
 }
 
 #[derive(Error, Debug)]
-/// Errors encountered while claiming or defending an address.
-pub enum ClaimError<E: core::fmt::Debug> {
-    /// CAN bus rejected the frame during transmission.
-    #[error("CAN bus send error: {0:?}")]
-    SendError(E),
-
-    /// Unable to receive frames from the bus.
-    #[error("CAN bus receive error: {0:?}")]
-    ReceiveError(E),
-
-    /// The protocol logic rejected the claim; the bus is not involved;
-    #[error(transparent)]
-    Fault(#[from] ClaimFault),
-}
-
-#[derive(Error, Debug)]
 /// Claim failure decided from frame content alone. No I/O, fully reproducible.
 pub enum ClaimFault {
     /// IsoName and Address Claim Strategy are inconsistents.

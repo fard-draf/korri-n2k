@@ -1,61 +1,113 @@
-//! Network discovery service: send an ISO Request (PGN 59904) and collect
-//! Address Claim responses (PGN 60928) to identify neighbouring nodes.
-use crate::error::ClaimError;
-use crate::error::ClaimError::SendError;
-use crate::protocol::management::iso_name::IsoName;
-use crate::protocol::management::network_discovering::engine::AddressRequester;
-use crate::protocol::transport::can_frame::CanFrame;
-use crate::protocol::transport::traits::{can_bus::CanBus, korri_timer::KorriTimer};
-use futures_util::future::{select, Either};
-use futures_util::pin_mut;
+//! Network discovery: send an ISO Request (PGN 59904) and collect the Address
+//! Claims (PGN 60928) that answer it.
+//!
+//! [`engine::AddressRequester`] does no I/O. It must never read the bus in place
+//! of the claim engine: a claim it kept to itself would leave a lost address in
+//! use, or a contested one undefended.
+//!
+//! # Behind an address supervisor
+//!
+//! The runner arbitrates every frame received from the bus, then forwards it to
+//! `AddressFrames`. Feed the requester from there, with a timer of your own and
+//! `futures-util` (`default-features = false` is enough). Under `tokio`:
+//!
+#![cfg_attr(feature = "tokio", doc = "```rust,no_run")]
+#![cfg_attr(not(feature = "tokio"), doc = "```rust,ignore")]
+//! use core::pin::pin;
+//! use futures_util::future::{select, Either, FutureExt};
+//! use korri_n2k::protocol::{
+//!     management::{
+//!         address_claiming::build_address_claim_frame,
+//!         address_supervisor::{AddressFrames, AddressHandle},
+//!         iso_name::IsoName,
+//!         network_discovering::engine::{AddressRequester, RequestAction},
+//!     },
+//!     transport::{can_frame::CanFrame, traits::korri_timer::KorriTimer},
+//! };
+//!
+//! /// `None`: no address held, address lost meanwhile, or runner stopped.
+//! async fn discover(
+//!     handle: &AddressHandle,
+//!     frames: &mut AddressFrames,
+//!     timer: &mut impl KorriTimer,
+//!     my_name: IsoName,
+//!     devices: &mut [(u8, IsoName)],
+//!     mut on_frame: impl FnMut(CanFrame),
+//! ) -> Option<usize> {
+//!     let source = handle.claimed_address()?;
+//!     // Claims queued before the request may be stale: keep them out. Best effort,
+//!     // tokio may end this early on a backlog over about a hundred frames.
+//!     while let Some(Some(frame)) = frames.recv().now_or_never() {
+//!         on_frame(frame);
+//!     }
+//!
+//!     let mut requester = AddressRequester::new(source, devices);
+//!     let Ok(RequestAction::Send(request)) = requester.poll(timer.now_ms(), None) else {
+//!         return None;
+//!     };
+//!     handle.send_raw_frame(&request).await.ok()?;
+//!     requester.tx_sent(timer.now_ms());
+//!
+//!     // List this node first, so that a rival losing its address is not listed there.
+//!     let mut rx = Some(build_address_claim_frame(my_name, source));
+//!     loop {
+//!         match requester.poll(timer.now_ms(), rx.as_ref()).ok()? {
+//!             RequestAction::Wait(ms) => {
+//!                 rx = match select(pin!(frames.recv()), pin!(timer.delay_ms(ms))).await {
+//!                     Either::Left((frame, _)) => {
+//!                         // The only copy: the application needs it too.
+//!                         on_frame(frame?);
+//!                         frame
+//!                     }
+//!                     Either::Right(_) => None,
+//!                 };
+//!             }
+//!             RequestAction::Done(count) => {
+//!                 return (handle.claimed_address() == Some(source)).then_some(count);
+//!             }
+//!             RequestAction::Send(_) => return None,
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! Under `embassy`, change these lines:
+//!
+//! - signature: `discover<const CMD: usize, const CAP: usize>`, with
+//!   `&AddressHandle<'_, CMD>` and `&mut AddressFrames<'_, CAP>`;
+//! - drain: `while let Some(frame) = frames.recv().now_or_never()`;
+//! - request: `handle.send_raw_frame(&request).await;`
+//! - reception: `on_frame(frame); Some(frame)`.
+//!
+//! Queueing waits as long as the command channel is full, under `embassy` even
+//! after the runner stopped. Bound the whole call with a timeout if that
+//! matters: dropping it is safe.
+//!
+//! Use `poll_with_diagnostic` instead of `poll` to learn that a NAME was seen at
+//! two addresses.
+//!
+//! # What the catalogue does not prove
+//!
+//! `Done(n)` counts the entries left once the observed claims are reconciled,
+//! this node's included when seeded as above. It is not the number of devices
+//! present. Entries can be missing when:
+//!
+//! - the request left late or never. `send_raw_frame` confirms queueing only,
+//!   while the 300 ms window starts at `tx_sent`. Queued commands go first, and
+//!   a maximum Fast Packet takes at least 62 ms: discover while the queue is
+//!   idle, or pass a later time to `tx_sent` to listen longer;
+//! - `AddressFrames` overflowed: frames are dropped without a count;
+//! - the buffer is full (`n == devices.len()`), or a peer answered late.
+//!
+//! An unchanged address does not prove the request was sent. With several
+//! Controller Applications, `AddressFrames` returns the emitted request; with
+//! one, nothing confirms it. Repeat the discovery when a missing peer matters.
+//!
+//! # Without a runtime
+//!
+//! Give each received frame to `AddressClaimEngine::poll` first, then to the
+//! requester. Give the emitted request to `AddressClaimEngine::poll_local`, so
+//! that this node answers it too.
+
 /// The I/O-free discovery engine, same contract as the claim engine.
 pub mod engine;
-
-/// Broadcast a request and gather claims into the caller's buffer, returning
-/// the length of its valid prefix. The catalogue holds at most one address
-/// per NAME and one NAME per address. New entries that do not fit are skipped.
-///
-/// `source_address` must be an address the node holds; see
-/// [`engine::AddressRequester::new`]. This façade does not return diagnostics;
-/// drive [`engine::AddressRequester::poll_with_diagnostic`] to observe them.
-pub async fn request_network_discovery<C: CanBus, T: KorriTimer>(
-    can_bus: &mut C,
-    timer: &mut T,
-    source_address: u8,
-    discovered_devices: &mut [(u8, IsoName)],
-) -> Result<usize, ClaimError<C::Error>>
-where
-    C::Error: core::fmt::Debug,
-{
-    let mut network_discover = AddressRequester::new(source_address, discovered_devices);
-    let mut rx: Option<CanFrame> = None;
-
-    loop {
-        let now_ms = timer.now_ms();
-        match network_discover.poll(now_ms, rx.as_ref()) {
-            Ok(request_action) => match request_action {
-                engine::RequestAction::Send(frame) => {
-                    can_bus.send(&frame).await.map_err(SendError)?;
-                    network_discover.tx_sent(timer.now_ms());
-                    rx = None;
-                }
-                engine::RequestAction::Wait(delay) => {
-                    let timer = timer.delay_ms(delay);
-                    pin_mut!(timer);
-                    let recv = can_bus.recv();
-                    pin_mut!(recv);
-                    match select(timer.as_mut(), recv).await {
-                        Either::Left(_) => rx = None,
-                        Either::Right((f, _)) => {
-                            rx = Some(f.map_err(ClaimError::ReceiveError)?);
-                        }
-                    };
-                }
-                engine::RequestAction::Done(device_count) => return Ok(device_count),
-            },
-            Err(e) => {
-                return Err(ClaimError::Fault(e));
-            }
-        };
-    }
-}

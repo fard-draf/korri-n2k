@@ -36,8 +36,9 @@ certification documents.
       fragment or an idle command queue gets a turn under sustained RX in
       simulation. An in-flight driver send can still delay RX, and frames
       already accepted by the driver cannot be recalled.
-- [ ] Keep network discovery under address supervision: reconcile devices by
-      NAME, handle Cannot Claim and full buffers, and report duplicate NAMEs.
+- [x] Keep network discovery under address supervision: reconcile devices by
+      NAME, handle Cannot Claim and full buffers, and report a NAME seen at two
+      addresses.
 - [ ] Expose useful queue-drop and session-exhaustion diagnostics, reusing the
       existing assembler counters. Document capacities and overflow policies;
       hardware losses are observable only when the driver reports them.
