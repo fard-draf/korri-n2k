@@ -402,6 +402,8 @@ instead of rejected.
   `AddressFrames` and queue its request with `AddressHandle::send_raw_frame`.
   The `network_discovering` module documentation has the complete loop and
   lists what a catalogue does not prove.
+- **BREAKING**: `ClaimError`, which only that function returned. `ClaimFault`
+  is unchanged.
 - **BREAKING**: the `AirmarFilter`, `FusionSiriusAlert` and `Seatalk1Att`
   lookup types, dropped by CANboat.
 - **BREAKING**: `Pgn126720MaretronSlaveResponse` and `Pgn130817NavicoUnknown`,
