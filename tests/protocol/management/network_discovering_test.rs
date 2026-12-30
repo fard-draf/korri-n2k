@@ -1,18 +1,12 @@
 //! Validate network discovery by simulating Address Claim responses.
-mod helpers {
-    include!("../../helpers/mod.rs");
-}
-use helpers::{MockCanBus, MockTimer};
 use korri_n2k::protocol::constants::iso_delay::REQUEST_DELAY_MS;
 use korri_n2k::protocol::management::address_claiming::build_address_claim_frame;
 use korri_n2k::protocol::management::iso_name::IsoName;
-use korri_n2k::protocol::management::network_discovering::{
-    engine::{AddressRequester, NameSeenAtTwoAddresses, RequestAction},
-    request_network_discovery,
+use korri_n2k::protocol::management::network_discovering::engine::{
+    AddressRequester, NameSeenAtTwoAddresses, RequestAction,
 };
 use korri_n2k::protocol::transport::can_frame::CanFrame;
 use korri_n2k::protocol::transport::can_id::CanId;
-use korri_n2k::protocol::transport::traits::can_bus::CanBus;
 
 fn assert_catalogue<const N: usize>(claims: &[(u8, u64)], expected: &[(u8, u64)]) {
     let mut devices = [(0, IsoName::from_raw(0)); N];
@@ -139,77 +133,39 @@ fn discovery_does_not_report_a_repeated_claim_or_new_address_after_observed_loss
     ]);
 }
 
-#[tokio::test]
-async fn test_request_network_discovery_three_devices() {
-    // The function must discover three devices while ignoring duplicates and stray frames.
-    // 1. Initialization
-    let (mut dut_bus, mut host_bus) = MockCanBus::create_pair();
-    let mut timer = MockTimer::new();
+#[test]
+fn discovery_requests_from_the_held_address_and_ignores_other_traffic() {
+    let mut devices = [(0, IsoName::from_raw(0)); 5];
+    let mut requester = AddressRequester::new(17, &mut devices);
+    let Ok(RequestAction::Send(request)) = requester.poll(0, None) else {
+        panic!("a request must come first");
+    };
+    assert_eq!(request.id.pgn(), 59904);
+    assert_eq!(request.id.source_address(), 17);
+    requester.tx_sent(0);
 
-    // Prepare a stack buffer large enough to hold all results and a safety margin.
-    // This ensures the function neither panics nor miscounts when extra space is available.
-    let mut discovered_devices = [(0u8, IsoName::from_raw(0)); 5];
-    // An address the node holds: a request is an ordinary addressed message.
-    let our_address = 17u8;
-
-    // 2. Run the function and the simulator in parallel
-    tokio::select! {
-        // Branch 1: execute the function under test
-        result = request_network_discovery(&mut dut_bus, &mut timer, our_address, &mut discovered_devices) => {
-            // Step 4: assert on the result
-            assert!(result.is_ok(), "Function returned an error");
-            let count = result.unwrap();
-            assert_eq!(count, 3, "Should discover 3 devices");
-
-            // Sort results by address to keep the test deterministic since
-            // frame arrival order is not guaranteed.
-            discovered_devices[0..count].sort_by_key(|k| k.0);
-            assert_eq!(discovered_devices[0], (42, IsoName::from_raw(0xAAAAAAAAAAAAAAA1)));
-            assert_eq!(discovered_devices[1], (100, IsoName::from_raw(0xBBBBBBBBBBBBBBB2)));
-            assert_eq!(discovered_devices[2], (200, IsoName::from_raw(0xCCCCCCCCCCCCCCC3)));
-        }
-
-        // Branch 2: network simulation
-        _ = async {
-            // Step 3: simulation logic
-            // Wait for the discovery request as a synchronization point
-            let request = host_bus
-                .recv()
-                .await
-                .expect("DUT did not send a discovery request");
-            assert_eq!(request.id.pgn(), 59904, "Unexpected PGN in discovery request");
-            assert_eq!(
-                request.id.source_address(),
-                our_address,
-                "A request must carry a source address the node holds, never 255"
-            );
-
-            // Define the three simulated devices
-            let device1 = (IsoName::from_raw(0xAAAAAAAAAAAAAAA1), 42);
-            let device2 = (IsoName::from_raw(0xBBBBBBBBBBBBBBB2), 100);
-            let device3 = (IsoName::from_raw(0xCCCCCCCCCCCCCCC3), 200);
-
-            // Simulate responses by sending Address Claim frames
-            host_bus.send(&build_address_claim_frame(device1.0, device1.1)).await.unwrap();
-            host_bus.send(&build_address_claim_frame(device2.0, device2.1)).await.unwrap();
-            host_bus.send(&build_address_claim_frame(device3.0, device3.1)).await.unwrap();
-
-            // Add a duplicate and an irrelevant frame to ensure they are ignored
-            host_bus.send(&build_address_claim_frame(device1.0, device1.1)).await.unwrap();
-            let non_relevant_frame = CanFrame {
-                id: CanId::builder(129025, 248)
-                    .with_priority(2)
-                    .build()
-                    .unwrap(),
-                data: [0u8; 8],
-                len: 8,
-            };
-            host_bus.send(&non_relevant_frame).await.unwrap();
-            // Keep this task pending so the function timeout concludes the select!
-            std::future::pending::<()>().await;
-        } => {
-            // This branch must never finish first
-            panic!("Simulator finished before the function under test")
-        }
+    let unrelated = CanFrame {
+        id: CanId::builder(129025, 248).build().unwrap(),
+        data: [0; 8],
+        len: 8,
+    };
+    for frame in [
+        build_address_claim_frame(IsoName::from_raw(1), 42),
+        build_address_claim_frame(IsoName::from_raw(2), 100),
+        unrelated,
+        build_address_claim_frame(IsoName::from_raw(3), 200),
+    ] {
+        assert!(matches!(
+            requester.poll(1, Some(&frame)),
+            Ok(RequestAction::Wait(_))
+        ));
     }
+    assert!(matches!(
+        requester.poll(u64::from(REQUEST_DELAY_MS), None),
+        Ok(RequestAction::Done(3))
+    ));
+    assert_eq!(
+        devices[..3].iter().map(|d| d.0).collect::<Vec<_>>(),
+        [42, 100, 200]
+    );
 }

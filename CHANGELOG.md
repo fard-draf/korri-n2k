@@ -14,8 +14,8 @@ instead of rejected.
 ### Added
 - `AddressRequester::poll_with_diagnostic` reports `NameSeenAtTwoAddresses`
   when a NAME still in the discovery catalogue is observed at another address.
-  This is not proof of two devices. The existing `poll` and async discovery
-  façade keep their signatures and do not return diagnostics.
+  This is not proof of two devices. The existing `poll` keeps its signature
+  and does not return diagnostics.
 - Opt-in ISO Commanded Address (PGN 65240) reception with `embassy` or `tokio`:
   `AddressManager::with_commanded_address_rx()` enables one global BAM receive
   session per manager, independent of the PGN manifest. The exact NAME selects
@@ -396,6 +396,12 @@ instead of rejected.
   starts in the descriptor, by decoding, encoding and `for_each_field`.
 
 ### Removed
+- **BREAKING**: `request_network_discovery`. It read the bus in place of the
+  claim engine for 300 ms, so a competing claim received meanwhile was neither
+  defended against nor obeyed. Migration: feed `AddressRequester` from
+  `AddressFrames` and queue its request with `AddressHandle::send_raw_frame`.
+  The `network_discovering` module documentation has the complete loop and
+  lists what a catalogue does not prove.
 - **BREAKING**: the `AirmarFilter`, `FusionSiriusAlert` and `Seatalk1Att`
   lookup types, dropped by CANboat.
 - **BREAKING**: `Pgn126720MaretronSlaveResponse` and `Pgn130817NavicoUnknown`,

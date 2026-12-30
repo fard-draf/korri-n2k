@@ -10,5 +10,7 @@ mod commanded_address_test;
 #[cfg(any(feature = "embassy", feature = "tokio"))]
 mod fast_packet_runner_test;
 mod network_discovering_test;
+#[cfg(any(feature = "embassy", feature = "tokio"))]
+mod supervised_discovery_test;
 #[cfg(feature = "tokio")]
 mod supervisor_tokio_test;

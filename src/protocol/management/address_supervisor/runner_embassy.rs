@@ -326,8 +326,8 @@ impl<'a, const CMD_CAP: usize> AddressHandle<'a, CMD_CAP> {
         self.sender.send(command).await;
     }
 
-    /// Queue a frame. Returns once the runner has taken it from the channel,
-    /// not once it reached the bus: see [`AddressHandle::send_pgn`].
+    /// Queue a frame. Returns once it is in the channel, before the runner has
+    /// taken it: see [`AddressHandle::send_pgn`].
     pub async fn send_raw_frame(&self, frame: &CanFrame) {
         self.sender
             .send(SupervisorCommand::SendRawFrame(*frame))
