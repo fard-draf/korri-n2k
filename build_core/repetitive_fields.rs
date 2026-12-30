@@ -340,7 +340,7 @@ pub(crate) fn generate_repetitive_fields(
     writeln!(buffer, "\t///")?;
     writeln!(
         buffer,
-        "\t/// **Invariant**: must always be ≤ {}",
+        "\t/// **Invariant**: ≤ {}, or the counter's \"not available\" value (no entry). Encoding fails otherwise.",
         info.max_repetitions
     )?;
     writeln!(buffer, "\tpub {}: usize,", info.count_field_name)?;

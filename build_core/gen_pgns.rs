@@ -735,7 +735,7 @@ fn generate_impl_bloc_with_descriptor(
     // engine has an accurate binary descriptor.
     for (_idx, field) in pgn.fields.iter().enumerate() {
         let is_resolution = field.resolution.filter(|&r| r != 1.0);
-        let is_signed = field.signed.filter(|&s| s);
+        let is_signed = is_signed_type(field)?.then_some(true);
 
         let pascal_cased = |name: &Option<String>| {
             name.as_ref()
@@ -764,6 +764,7 @@ fn generate_impl_bloc_with_descriptor(
         writeln!(buffer, "\t\t\t\tbits_offset: {:?},", field.bits_offset)?;
         writeln!(buffer, "\t\t\t\tis_signed: {:?},", is_signed)?;
         writeln!(buffer, "\t\t\t\tresolution: {:?},", is_resolution)?;
+        writeln!(buffer, "\t\t\t\toffset: {:?},", field_offset(field)?)?;
         writeln!(
             buffer,
             "\t\t\t\tenum_direct_name: {:?},",
@@ -1425,8 +1426,9 @@ fn generate_new_fn(
             // INDIRECT_LOOKUP fields are stored as u8 values, initialized to zero.
             FieldKind::IndirectLookup => "0".to_string(),
 
+            // Zero, or the smallest value of a field whose offset puts zero out of range.
             _ => match field_type.as_str() {
-                "f32" | "f64" => "0.0".to_string(),
+                "f32" | "f64" => format!("{}.0", field.offset.unwrap_or(0).max(0)),
                 "PgnBytes" => "PgnBytes::new()".to_string(),
                 slice if slice.starts_with("[") => {
                     // Array fields (e.g. [u8; N])
@@ -1434,7 +1436,7 @@ fn generate_new_fn(
                     format!("[0; {}]", size)
                 }
 
-                _ => "0".to_string(),
+                _ => field.offset.unwrap_or(0).max(0).to_string(),
             },
         };
         writeln!(buffer, "\t\t\t{}: {},", field_name, value)?;

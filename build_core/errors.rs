@@ -12,6 +12,10 @@ pub(crate) enum BuildError {
     #[error("[MESSAGE]:Unvalid bitlength for [PGN]:{path}, [COMMENT]:{comment}")]
     BitLengthErr { path: String, comment: &'static str },
 
+    /// CANboat offset on a field the engine would not apply it to.
+    #[error("[MESSAGE]:Unsupported Offset on field {field}: only a NUMBER of at most 32 bits can have one")]
+    OffsetErr { field: String },
+
     /// Failed to read the `OUT_DIR` environment variable.
     #[error("[MESSAGE]:OUT_DIR error. [ERROR]:{source}")]
     OutDirErr {

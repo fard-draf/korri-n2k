@@ -86,6 +86,19 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `FieldDescriptor::resolution`, the `resolution` of generated
+  lookup metadata and `scaled_value_fits_f32` use `f64` instead of `f32`. The
+  Rust types of the generated fields do not change. See the matching fix below.
+- **BREAKING**: `FieldDescriptor` gains `offset: Option<i32>`, and `is_signed`
+  is `None` on a field that has one. The 24 AC power fields of 65006 to 65029
+  are now `i64` instead of `i32` (`full-pgns` or a custom manifest). See the
+  matching fix below.
+- **BREAKING**: encoding a repeating group whose count exceeds its capacity
+  fails with `ValueOutOfRange`, on the counter field or on the array when the
+  group has none (126464, 129796, 129805). It used to announce the requested
+  count and write only the groups that fit: a 129540 announcing 33 satellites
+  carried 18. An all-ones counter ("not available") is sent without groups; it
+  used to be followed by a full array of empty ones.
 - **BREAKING**: `ClaimStatus` gains `NameConflict`; handle it in exhaustive
   matches. A pending attempt with an external duplicate NAME becomes silent,
   without sending Cannot Claim. A held address is retained and defended at most
@@ -116,7 +129,8 @@ instead of rejected.
   The writer used to keep the low bits of the scaled integer, so
   `Pgn130306.wind_speed = 700.0` went out as 44.64 m/s, `-1.0` as 654.36 m/s,
   and NaN as 0. Rejected: NaN and infinities, a negative value for an unsigned
-  field, a value past the field's width, for fields that carry a resolution
+  field, a value past the field's width (both once rounded to the resolution:
+  -0.001 m/s at 0.01 is 0), for fields that carry a resolution
   (`Number`, `Date`, `Time`, `Mmsi` and `Duration`, signed or not). Nothing is
   saturated. The largest and smallest raw values, including the "not available"
   sentinels, are still accepted, and so is NaN in an IEEE-754 `FLOAT` field,
@@ -248,6 +262,17 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- CANboat's `Offset` was ignored, on 33 fields of 17 PGNs outside the default
+  manifest: AC power and power factor (65006 to 65029), and the Peukert
+  exponent of 127513. A raw 2000001000 read as 2000001000 W instead of 1000 W,
+  raws from 2^31 up read as negative, and `Pgn65007::new()` sent a raw 0, which
+  means -2 GW. `new()` now sends 0 W, and 1.0 for the Peukert exponent, whose
+  range starts there.
+- Scaled values carried the error of an `f32` resolution: writing latitude 90
+  in 129025 sent 899999989 instead of 900000000, and reading 900000000 gave
+  90.00000105, about 12 cm off (23 cm at longitude 180). Round trips hid it,
+  the error being the same both ways. Values held in `f32` fields may move by
+  one unit in the last place.
 - The Embassy and Tokio address runners handle incoming frames, including ISO
   Requests and competing claims, between Fast Packet fragments. One application
   send is active per bus. The timer targets a nominal 2 ms from successful

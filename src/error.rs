@@ -96,8 +96,10 @@ pub enum SerializationError {
     #[error("Field {field_id} not found")]
     FieldNotFound { field_id: &'static str },
 
-    /// A numeric value cannot be written to its field: NaN or infinite, negative
-    /// for an unsigned field, or too large for the field's bit width.
+    /// A numeric value cannot be written to its field: NaN or infinite, or outside
+    /// the field once rounded to its resolution (negative for an unsigned field, too
+    /// large for its bit width). Also a repetition count past the group's capacity,
+    /// reported on its counter field, or on the array when the group has none.
     #[error("Value out of range for field {field_id}")]
     ValueOutOfRange { field_id: &'static str },
 

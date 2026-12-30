@@ -241,7 +241,7 @@ fn generate_lookup_code(lookup: &dyn LookupGenerator) -> Result<String, BuildErr
         writeln!(buffer, "#[derive(Debug, PartialEq, Clone, Copy)]")?;
         writeln!(buffer, "pub struct {} {{", metadata_struct_name)?;
         writeln!(buffer, "\tpub field_type: &'static str,")?;
-        writeln!(buffer, "\tpub resolution: Option<f32>,")?;
+        writeln!(buffer, "\tpub resolution: Option<f64>,")?;
         writeln!(buffer, "\tpub unit: Option<&'static str>,")?;
         writeln!(buffer, "\tpub bits: &'static str,")?;
         writeln!(buffer, "\tpub lookup_bit_enum: Option<&'static str>,")?;

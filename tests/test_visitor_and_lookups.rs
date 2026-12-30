@@ -19,8 +19,8 @@ impl Rng {
     }
 }
 
-fn values_match(a: &PgnValue, b: &PgnValue, resolution: Option<f32>) -> bool {
-    let tol = resolution.unwrap_or(0.0) as f64 * 0.5 + 1e-6;
+fn values_match(a: &PgnValue, b: &PgnValue, resolution: Option<f64>) -> bool {
+    let tol = resolution.unwrap_or(0.0) * 0.5 + 1e-6;
     match (a, b) {
         (PgnValue::F32(x), PgnValue::F32(y)) => {
             (x.is_nan() && y.is_nan()) || ((*x as f64 - *y as f64).abs() <= tol)

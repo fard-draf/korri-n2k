@@ -57,7 +57,7 @@ certification documents.
 - [ ] Reject generated `MinLength` layouts whose padded tail cannot safely
       represent absence. Add accepted and rejected build fixtures rather than
       rejecting every signed, string or floating-point tail indiscriminately.
-- [ ] Document numeric precision and sentinel-preservation limits, especially
+- [~] Document numeric precision and sentinel-preservation limits, especially
       for scaled 64-bit fields. Test expected wire values and availability,
       not only symmetric encode/decode round trips.
 

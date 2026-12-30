@@ -100,6 +100,7 @@ fn test_round_trip_multiple_way_pgn() {
                     bits_offset: Some(0),
                     is_signed: Some(true),
                     resolution: Some(1e-2),
+                    offset: None,
                     enum_direct_name: None,
                     enum_indirect_name: None,
                     enum_indirect_field_order: None,
@@ -118,6 +119,7 @@ fn test_round_trip_multiple_way_pgn() {
                     bits_offset: Some(32),
                     is_signed: Some(true),
                     resolution: Some(1e-10),
+                    offset: None,
                     enum_direct_name: None,
                     enum_indirect_name: None,
                     enum_indirect_field_order: None,
@@ -136,6 +138,7 @@ fn test_round_trip_multiple_way_pgn() {
                     bits_offset: Some(96),
                     is_signed: Some(true),
                     resolution: None,
+                    offset: None,
                     enum_direct_name: None,
                     enum_indirect_name: None,
                     enum_indirect_field_order: None,
@@ -154,6 +157,7 @@ fn test_round_trip_multiple_way_pgn() {
                     bits_offset: Some(112),
                     is_signed: None,
                     resolution: Some(1e-1),
+                    offset: None,
                     enum_direct_name: None,
                     enum_indirect_name: None,
                     enum_indirect_field_order: None,
@@ -242,6 +246,7 @@ fn test_string_lz_roundtrip() {
                 bits_offset: Some(0),
                 is_signed: None,
                 resolution: None,
+                offset: None,
                 enum_direct_name: None,
                 enum_indirect_name: None,
                 enum_indirect_field_order: None,
@@ -327,6 +332,7 @@ fn test_string_lau_roundtrip() {
                 bits_offset: Some(0),
                 is_signed: None,
                 resolution: None,
+                offset: None,
                 enum_direct_name: None,
                 enum_indirect_name: None,
                 enum_indirect_field_order: None,
@@ -829,6 +835,7 @@ fn test_bitlookup_u8_roundtrip() {
                 bits_offset: Some(0),
                 is_signed: None,
                 resolution: None,
+                offset: None,
                 enum_direct_name: None,
                 enum_indirect_name: None,
                 enum_indirect_field_order: None,
@@ -911,6 +918,7 @@ fn test_bitlookup_u16_roundtrip() {
                 bits_offset: Some(0),
                 is_signed: None,
                 resolution: None,
+                offset: None,
                 enum_direct_name: None,
                 enum_indirect_name: None,
                 enum_indirect_field_order: None,
@@ -1003,6 +1011,7 @@ fn test_bitlookup_u32_roundtrip() {
                 bits_offset: Some(0),
                 is_signed: None,
                 resolution: None,
+                offset: None,
                 enum_direct_name: None,
                 enum_indirect_name: None,
                 enum_indirect_field_order: None,
@@ -1086,6 +1095,7 @@ fn test_bitlookup_edge_cases() {
                 bits_offset: Some(0),
                 is_signed: None,
                 resolution: None,
+                offset: None,
                 enum_direct_name: None,
                 enum_indirect_name: None,
                 enum_indirect_field_order: None,
@@ -1264,6 +1274,7 @@ fn test_signed_duration_with_resolution_is_sign_extended() {
             bits_offset: Some(0),
             is_signed: Some(true),
             resolution: Some(60.0),
+            offset: None,
             enum_direct_name: None,
             enum_indirect_name: None,
             enum_indirect_field_order: None,
@@ -1330,6 +1341,7 @@ fn test_wide_fixed_string_may_stop_early_only_in_last_position() {
             bits_offset: None,
             is_signed: None,
             resolution: None,
+            offset: None,
             enum_direct_name: None,
             enum_indirect_name: None,
             enum_indirect_field_order: None,
@@ -1448,6 +1460,7 @@ mod integer_range {
             bits_offset: Some(0),
             is_signed: Some(signed),
             resolution: None,
+            offset: None,
             enum_direct_name: None,
             enum_indirect_name: None,
             enum_indirect_field_order: None,
@@ -1569,5 +1582,80 @@ mod integer_range {
             written(&SIGNED_64, PgnValue::I64(i64::MAX)).unwrap(),
             [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
         );
+    }
+}
+
+/// Offset fields, which the default manifest does not carry: the raw is unsigned
+/// and the offset is added after the resolution.
+mod offset {
+    use super::*;
+    use crate::error::SerializationError;
+    use crate::infra::codec::bits::BitWriter;
+    use crate::infra::codec::engine::{scale_raw_field, write_field};
+
+    const fn field(bits: u32, resolution: Option<f64>, offset: i32) -> FieldDescriptor {
+        FieldDescriptor {
+            id: "Offset",
+            name: "Offset",
+            kind: FieldKind::Number,
+            bits_length: Some(bits),
+            bits_length_var: None,
+            bits_offset: Some(0),
+            is_signed: None,
+            resolution,
+            offset: Some(offset),
+            enum_direct_name: None,
+            enum_indirect_name: None,
+            enum_indirect_field_order: None,
+            physical_unit: None,
+            physical_qtity: None,
+            unknown_value: None,
+            out_of_range_value: None,
+            reserved_value: None,
+        }
+    }
+
+    static POWER: FieldDescriptor = field(32, None, -2_000_000_000);
+    /// As CANboat publishes it: `Signed` with an offset.
+    static SIGNED_POWER: FieldDescriptor = FieldDescriptor {
+        is_signed: Some(true),
+        ..field(32, None, -2_000_000_000)
+    };
+    static EXPONENT: FieldDescriptor = field(8, Some(0.002), 1);
+
+    fn written(
+        descriptor: &'static FieldDescriptor,
+        value: PgnValue,
+    ) -> Result<u64, SerializationError> {
+        let mut buffer = [0u8; 8];
+        write_field(&mut BitWriter::new(&mut buffer), descriptor, &value)?;
+        Ok(u64::from_le_bytes(buffer))
+    }
+
+    #[test]
+    fn integer_offset_covers_the_whole_unsigned_raw() {
+        for raw in [0u64, 2_000_001_000, 0x8000_0000, 0xFFFF_FFFF] {
+            let value = PgnValue::I64(raw as i64 - 2_000_000_000);
+            for descriptor in [&POWER, &SIGNED_POWER] {
+                assert_eq!(scale_raw_field(raw, descriptor).unwrap(), value);
+                assert_eq!(written(descriptor, value.clone()).unwrap(), raw);
+            }
+        }
+        for value in [-2_000_000_001, 2_294_967_296, i64::MIN, i64::MAX] {
+            assert!(matches!(
+                written(&POWER, PgnValue::I64(value)),
+                Err(SerializationError::ValueOutOfRange { field_id: "Offset" })
+            ));
+        }
+    }
+
+    #[test]
+    fn scaled_offset_applies_after_the_resolution() {
+        assert_eq!(scale_raw_field(100, &EXPONENT).unwrap(), PgnValue::F32(1.2));
+        for raw in 0..=0xFF {
+            let value = scale_raw_field(raw, &EXPONENT).unwrap();
+            assert_eq!(written(&EXPONENT, value).unwrap(), raw);
+        }
+        assert!(written(&EXPONENT, PgnValue::F32(0.9)).is_err());
     }
 }

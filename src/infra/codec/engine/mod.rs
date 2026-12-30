@@ -73,6 +73,21 @@ fn group_starting_at(
         .find(|(_, rfs)| rfs.start_field_index == field_idx)
 }
 
+/// Returns `true` when `count` is the all-ones "not available" value of the
+/// `rfs` counter: the group is then empty. A group without a counter has none.
+fn is_counter_unavailable(
+    descriptor: &'static PgnDescriptor,
+    rfs: &'static RepeatingFieldSet,
+    count: usize,
+) -> bool {
+    rfs.count_field_index
+        .and_then(|index| descriptor.fields.get(index))
+        .is_some_and(|field| {
+            let bits = field.bits_length.unwrap_or(8).clamp(1, 64);
+            count == (u64::MAX >> (64 - bits)) as usize
+        })
+}
+
 /// Computes the repetition count for `rfs` from its raw counter reading, limited to
 /// what the payload can hold. More repetitions than the generated array holds
 /// (`max_repetitions`, 32 at most) is an error: dropping them would be a silent loss.
@@ -82,23 +97,16 @@ fn repeating_group_count(
     counter_raw: Option<usize>,
     bits_remaining: usize,
 ) -> Result<usize, DeserializationError> {
-    let count = if let Some(counter_idx) = rfs.count_field_index {
-        let counter_field = descriptor
-            .fields
-            .get(counter_idx)
-            .ok_or(DeserializationError::InvalidDataLength)?;
-        let raw = counter_raw.ok_or(DeserializationError::InvalidDataLength)?;
-        let counter_bits = counter_field.bits_length.unwrap_or(8).min(64);
-        let unavailable = (u64::MAX >> (64 - counter_bits)) as usize;
-        if raw == unavailable {
-            0
-        } else {
-            raw
-        }
-    } else {
+    if rfs.count_field_index.is_none() {
         return Err(DeserializationError::UnsupportedFieldKind {
             field_kind: crate::core::FieldKind::Unimplemented,
         });
+    }
+    let raw = counter_raw.ok_or(DeserializationError::InvalidDataLength)?;
+    let count = if is_counter_unavailable(descriptor, rfs, raw) {
+        0
+    } else {
+        raw
     };
 
     let group_bits: usize = descriptor
@@ -355,8 +363,19 @@ pub fn serialize<T: FieldAccess>(
                 },
             )?;
 
-            // 2. Clamp the counter against the allowed maximum
-            let count = count.min(rfs.max_repetitions);
+            // 2. The counter is already written: the group must hold what it announces.
+            let count = if is_counter_unavailable(descriptor, rfs, count) {
+                0
+            } else if count > rfs.max_repetitions {
+                return Err(SerializationError::ValueOutOfRange {
+                    field_id: rfs
+                        .count_field_index
+                        .and_then(|index| descriptor.fields.get(index))
+                        .map_or(rfs.array_id, |counter| counter.id),
+                });
+            } else {
+                count
+            };
 
             // 3. Serialize every element of the repeating group
             for elem_idx in 0..count {
@@ -618,16 +637,18 @@ fn scale_raw_field(
         | FieldKind::IndirectLookup
         | FieldKind::Pgn
         | FieldKind::IsoName => {
-            let value = if field_desc.is_signed.is_some_and(|s| s) {
+            // An offset carries the sign: the raw is then unsigned.
+            let signed = field_desc.is_signed == Some(true) && field_desc.offset.is_none();
+            let value = if signed {
                 let signed_val = sign_extend(raw_val, field_desc.bits_length.unwrap_or(0) as u8);
                 if let Some(res) = field_desc.resolution {
                     let bits = field_desc
                         .bits_length
                         .ok_or(DeserializationError::InvalidDataLength)?;
                     if scaled_value_fits_f32(bits, true, res) {
-                        PgnValue::F32(signed_val as f32 * res)
+                        PgnValue::F32((signed_val as f64 * res) as f32)
                     } else {
-                        PgnValue::F64(signed_val as f64 * res as f64)
+                        PgnValue::F64(signed_val as f64 * res)
                     }
                 } else {
                     match field_desc.bits_length {
@@ -641,11 +662,15 @@ fn scale_raw_field(
                 let bits = field_desc
                     .bits_length
                     .ok_or(DeserializationError::InvalidDataLength)?;
+                let scaled = raw_val as f64 * res + f64::from(field_desc.offset.unwrap_or(0));
                 if scaled_value_fits_f32(bits, false, res) {
-                    PgnValue::F32(raw_val as f32 * res)
+                    PgnValue::F32(scaled as f32)
                 } else {
-                    PgnValue::F64(raw_val as f64 * res as f64)
+                    PgnValue::F64(scaled)
                 }
+            } else if let Some(offset) = field_desc.offset {
+                // Nothing wraps up to 32 bits, the documented limit.
+                PgnValue::I64((raw_val as i64).wrapping_add(offset.into()))
             } else {
                 match field_desc.bits_length {
                     Some(1..=8) => PgnValue::U8(raw_val as u8),
@@ -661,7 +686,7 @@ fn scale_raw_field(
 
         FieldKind::Date | FieldKind::Mmsi => {
             let value = if let Some(res) = field_desc.resolution {
-                let scaled = raw_val as f64 * res as f64;
+                let scaled = raw_val as f64 * res;
                 if scaled_value_fits_f32(field_desc.bits_length.unwrap(), false, res) {
                     PgnValue::F32(scaled as f32)
                 } else {
@@ -690,7 +715,7 @@ fn scale_raw_field(
                 } else {
                     raw_val as f64
                 };
-                let scaled = raw * res as f64;
+                let scaled = raw * res;
                 if scaled_value_fits_f32(field_desc.bits_length.unwrap(), signed, res) {
                     PgnValue::F32(scaled as f32)
                 } else {
@@ -708,7 +733,7 @@ fn scale_raw_field(
 
         FieldKind::Time => {
             let value = if let Some(res) = field_desc.resolution {
-                let scaled = raw_val as f64 * res as f64;
+                let scaled = raw_val as f64 * res;
                 PgnValue::F64(scaled)
             } else {
                 PgnValue::U64(raw_val)
@@ -732,18 +757,24 @@ fn write_field(
 ) -> Result<(), SerializationError> {
     match field_desc.kind {
         FieldKind::Number | FieldKind::Pgn | FieldKind::IsoName => {
-            let signed = field_desc.is_signed.is_some_and(|s| s);
+            let signed = field_desc.is_signed == Some(true) && field_desc.offset.is_none();
             let bit_length = field_desc
                 .bits_length
                 .ok_or(SerializationError::InvalidData)?;
             if let Some(res) = field_desc.resolution {
                 // Common path: floating-point value that must be scaled back to an integer
                 let float_val = pgn_value_to_f64(value)
-                    .map_err(|e| SerializationError::CodecError { source: e })?;
+                    .map_err(|e| SerializationError::CodecError { source: e })?
+                    - f64::from(field_desc.offset.unwrap_or(0));
                 let raw = quantize(field_desc, float_val, res, bit_length, signed)?;
                 writer
                     .write_u64(raw, bit_length as u8)
                     .map_err(|e| SerializationError::BitWriteError { err: e })?;
+            } else if let Some(offset) = field_desc.offset {
+                let int_val = pgn_value_to_i64(value)
+                    .map_err(|e| SerializationError::CodecError { source: e })?;
+                let raw = i128::from(int_val) - i128::from(offset);
+                write_integer(writer, field_desc, raw, bit_length, false)?;
             } else if signed {
                 let int_val = pgn_value_to_i64(value)
                     .map_err(|e| SerializationError::CodecError { source: e })?;
@@ -1026,13 +1057,14 @@ fn write_integer(
 /// crate does not have.
 ///
 /// A value that does not fit is an error, never a wrapped or masked number:
-/// NaN and infinities, a negative value for an unsigned field, and anything past
-/// the field's width (700.0 m/s at 0.01 is 70000 units, which a 16-bit field
-/// would silently turn into 44.64 m/s).
+/// NaN and infinities, and any value whose rounded raw is outside the field (700.0
+/// m/s at 0.01 is 70000 units, which a 16-bit field would silently turn into 44.64
+/// m/s). A value within half a step of a limit rounds onto it, so -0.001 m/s in an
+/// unsigned field is 0: computation noise around zero is not an error.
 fn quantize(
     field_desc: &'static FieldDescriptor,
     value: f64,
-    resolution: f32,
+    resolution: f64,
     bits: u32,
     signed: bool,
 ) -> Result<u64, SerializationError> {
@@ -1044,7 +1076,7 @@ fn quantize(
             field_name: field_desc.id,
         });
     }
-    let scaled = value / resolution as f64;
+    let scaled = value / resolution;
     if !scaled.is_finite() {
         return Err(out_of_range);
     }
