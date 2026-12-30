@@ -42,7 +42,7 @@
 //!   129805) are rejected by `from_payload()`.
 //! - On targets without atomic read-modify-write (riscv32imc, thumbv6m), building a
 //!   message to send needs a `critical-section` implementation in the final binary,
-//!   usually a feature of the HAL. Decoding does not.
+//!   usually from its HAL. Decoding does not.
 //! - A maximum Fast Packet send blocks the runner for at least 62 ms.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![allow(async_fn_in_trait)]

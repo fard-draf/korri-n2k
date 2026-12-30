@@ -88,9 +88,9 @@ instead of rejected.
 ### Changed
 - **BREAKING**: on targets without atomic read-modify-write (riscv32imc,
   thumbv6m), a binary that builds messages to send needs a `critical-section`
-  implementation, or linking fails on `_critical_section_1_0_acquire`. HALs
-  provide one, sometimes behind a feature: `critical-section-single-core` of
-  `cortex-m`, for instance. The `embassy` runner already needed it. Decoding
+  implementation, or linking fails on `_critical_section_1_0_acquire`.
+  `esp-hal` provides one by default, `cortex-m` with its
+  `critical-section-single-core` feature. The `embassy` runner already needed it. Decoding
   and the claim engine alone do not, and other targets do not change.
 - **BREAKING**: `FieldDescriptor::resolution`, the `resolution` of generated
   lookup metadata and `scaled_value_fits_f32` use `f64` instead of `f32`. The

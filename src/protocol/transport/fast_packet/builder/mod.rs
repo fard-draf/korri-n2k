@@ -121,9 +121,9 @@ impl<'a> FastPacketBuilder<'a> {
     /// 8 bytes is a single raw frame.
     ///
     /// # Concurrency
-    /// Safe to call from several tasks and interrupts. Without 8-bit atomics, the sequence
-    /// counter is updated in a critical section, whose `critical-section` implementation
-    /// comes from the final binary.
+    /// Safe to call from several tasks and interrupts. Without atomic
+    /// read-modify-write, the sequence counter is updated in a critical section, whose
+    /// `critical-section` implementation comes from the final binary.
     pub fn new(pgn: u32, source_address: u8, destination: Option<u8>, payload: &'a [u8]) -> Self {
         Self {
             pgn,
