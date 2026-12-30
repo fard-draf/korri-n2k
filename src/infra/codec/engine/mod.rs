@@ -84,7 +84,7 @@ fn is_counter_unavailable(
         .and_then(|index| descriptor.fields.get(index))
         .is_some_and(|field| {
             let bits = field.bits_length.unwrap_or(8).clamp(1, 64);
-            count as u64 == u64::MAX >> (64 - bits)
+            count == (u64::MAX >> (64 - bits)) as usize
         })
 }
 
@@ -637,7 +637,9 @@ fn scale_raw_field(
         | FieldKind::IndirectLookup
         | FieldKind::Pgn
         | FieldKind::IsoName => {
-            let value = if field_desc.is_signed.is_some_and(|s| s) {
+            // An offset carries the sign: the raw is then unsigned.
+            let signed = field_desc.is_signed == Some(true) && field_desc.offset.is_none();
+            let value = if signed {
                 let signed_val = sign_extend(raw_val, field_desc.bits_length.unwrap_or(0) as u8);
                 if let Some(res) = field_desc.resolution {
                     let bits = field_desc
@@ -667,7 +669,7 @@ fn scale_raw_field(
                     PgnValue::F64(scaled)
                 }
             } else if let Some(offset) = field_desc.offset {
-                // The generator refuses an offset past 32 bits, so nothing wraps.
+                // Nothing wraps up to 32 bits, the documented limit.
                 PgnValue::I64((raw_val as i64).wrapping_add(offset.into()))
             } else {
                 match field_desc.bits_length {
@@ -755,14 +757,15 @@ fn write_field(
 ) -> Result<(), SerializationError> {
     match field_desc.kind {
         FieldKind::Number | FieldKind::Pgn | FieldKind::IsoName => {
-            let signed = field_desc.is_signed.is_some_and(|s| s);
+            let signed = field_desc.is_signed == Some(true) && field_desc.offset.is_none();
             let bit_length = field_desc
                 .bits_length
                 .ok_or(SerializationError::InvalidData)?;
             if let Some(res) = field_desc.resolution {
                 // Common path: floating-point value that must be scaled back to an integer
                 let float_val = pgn_value_to_f64(value)
-                    .map_err(|e| SerializationError::CodecError { source: e })?;
+                    .map_err(|e| SerializationError::CodecError { source: e })?
+                    - f64::from(field_desc.offset.unwrap_or(0));
                 let raw = quantize(field_desc, float_val, res, bit_length, signed)?;
                 writer
                     .write_u64(raw, bit_length as u8)
@@ -1047,7 +1050,7 @@ fn write_integer(
         .map_err(|e| SerializationError::BitWriteError { err: e })
 }
 
-/// Undoes a field's offset and resolution and returns the raw `bits`-wide pattern to write.
+/// Undoes a field's resolution and returns the raw `bits`-wide pattern to write.
 /// The value is rounded half away from zero: truncating instead would shift every
 /// scaled value one LSB towards zero (23.767 at a resolution of 0.001 divides to
 /// 23766.999… and came back as 23.766). `f64::round` lives in `std`, which this
@@ -1073,7 +1076,7 @@ fn quantize(
             field_name: field_desc.id,
         });
     }
-    let scaled = (value - f64::from(field_desc.offset.unwrap_or(0))) / resolution;
+    let scaled = value / resolution;
     if !scaled.is_finite() {
         return Err(out_of_range);
     }

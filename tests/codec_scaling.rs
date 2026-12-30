@@ -127,7 +127,9 @@ fn a_16_bit_counter_uses_its_own_sentinel() {
     pgn.field_mut(counter, PgnValue::U16(255)).unwrap();
     assert!(is_out_of_range(encode(&pgn), counter));
     pgn.field_mut(counter, PgnValue::U16(u16::MAX)).unwrap();
-    assert_eq!(encode(&pgn).unwrap().len(), empty.len());
+    let bytes = encode(&pgn).unwrap();
+    assert_eq!(bytes.len(), empty.len());
+    assert_eq!(bytes[4..6], [0xFF, 0xFF]);
 }
 
 /// 126464 has no counter: nothing on the wire tells the count, so there is no
@@ -142,8 +144,10 @@ fn a_group_without_counter_is_bounded_too() {
     let mut pgn = Pgn126464::new();
     pgn.set_repetitive_count(group.array_id, 32).unwrap();
     assert_eq!(encode(&pgn).unwrap().len(), 1 + 32 * 3);
-    pgn.pgns_count = 33;
-    assert!(is_out_of_range(encode(&pgn), group.array_id));
+    for count in [33, 255] {
+        pgn.pgns_count = count;
+        assert!(is_out_of_range(encode(&pgn), group.array_id), "{count}");
+    }
 }
 
 /// Kept on purpose: refusing the message would lose its valid fields.
@@ -168,6 +172,27 @@ fn a_received_group_cut_short_yields_the_complete_repetitions() {
     )
     .unwrap();
     assert_eq!((announced, groups), (Some(3), 2));
+}
+
+/// 129285 repetitions carry a text: their size is unknown, so a missing one is not
+/// recognised and the message is refused.
+#[cfg(feature = "full-pgns")]
+#[test]
+fn a_received_group_with_text_cut_short_is_refused() {
+    let mut route = Pgn129285::new();
+    let array_id = Pgn129285::PGN_129285_DESCRIPTOR.repeating_field_sets[0].array_id;
+    route.set_repetitive_count(array_id, 2).unwrap();
+    for index in 0..2 {
+        let mut name = korri_n2k::core::PgnBytes::default();
+        name.copy_from_slice(b"\x01WAYPOINT");
+        route
+            .repetitive_field_mut(array_id, index, "WpName", PgnValue::Bytes(name))
+            .unwrap();
+    }
+    let mut payload = encode(&route).unwrap();
+    assert!(Pgn129285::from_payload(&payload).is_ok());
+    payload[2] = 3;
+    assert!(Pgn129285::from_payload(&payload).is_err());
 }
 
 // ---------------------------------------------------------------------------
@@ -226,7 +251,13 @@ mod offset {
     /// Power factor: 2^-14 per unit from -1.
     #[test]
     fn power_factor_is_offset() {
-        for (raw, factor) in [(0u16, -1.0f32), (16_384, 0.0), (32_768, 1.0)] {
+        for (raw, factor) in [
+            (0u16, -1.0f32),
+            (16_384, 0.0),
+            (32_768, 1.0),
+            // Not available: 65535 * 2^-14 - 1, still written back unchanged.
+            (0xFFFF, 2.999_939),
+        ] {
             let mut payload = [0u8; 8];
             payload[4..6].copy_from_slice(&raw.to_le_bytes());
             assert_eq!(

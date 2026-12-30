@@ -34,9 +34,8 @@ pub(crate) fn field_offset(field: &Fields) -> Result<Option<i32>, BuildError> {
     let is_supported = map_to_fieldkind(field) == FieldKind::Number
         && field.bits_length.is_some_and(|bits| bits <= 32);
     if offset.is_some() && !is_supported {
-        return Err(BuildError::BitLengthErr {
-            path: field.id.clone(),
-            comment: "Offset is only supported on a NUMBER of at most 32 bits",
+        return Err(BuildError::OffsetErr {
+            field: field.id.clone(),
         });
     }
     Ok(offset)

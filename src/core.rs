@@ -98,14 +98,15 @@ pub struct FieldDescriptor {
     pub bits_offset: Option<u32>,
     /// 7. Whether the raw value is two's complement.
     ///
-    /// `None` with an `offset`: the raw is then unsigned, even though the physical value may be negative.
+    /// Generated as `None`, and ignored, with an `offset`: the raw is then unsigned, even though the physical value may be negative.
     pub is_signed: Option<bool>,
     /// 8. Resolution factor to apply, when relevant.
     ///
     /// Physical values are computed in `f64`. A field scaled over more than 53 bits (129029 at 1e-16) does not
     /// give every raw back: near 90 degrees an `f64` steps by about 142 units.
     pub resolution: Option<f64>,
-    /// Added to the scaled raw, in physical units (CANboat `Offset`). `Number` only.
+    /// Added to the scaled raw, in physical units (CANboat `Offset`). Only for a
+    /// `Number` of at most 32 bits, whose raw is then read as unsigned.
     pub offset: Option<i32>,
     /// 9. Direct lookup enumeration identifier.
     pub enum_direct_name: Option<&'static str>,

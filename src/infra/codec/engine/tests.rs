@@ -1616,6 +1616,11 @@ mod offset {
     }
 
     static POWER: FieldDescriptor = field(32, None, -2_000_000_000);
+    /// As CANboat publishes it: `Signed` with an offset.
+    static SIGNED_POWER: FieldDescriptor = FieldDescriptor {
+        is_signed: Some(true),
+        ..field(32, None, -2_000_000_000)
+    };
     static EXPONENT: FieldDescriptor = field(8, Some(0.002), 1);
 
     fn written(
@@ -1631,8 +1636,10 @@ mod offset {
     fn integer_offset_covers_the_whole_unsigned_raw() {
         for raw in [0u64, 2_000_001_000, 0x8000_0000, 0xFFFF_FFFF] {
             let value = PgnValue::I64(raw as i64 - 2_000_000_000);
-            assert_eq!(scale_raw_field(raw, &POWER).unwrap(), value);
-            assert_eq!(written(&POWER, value).unwrap(), raw);
+            for descriptor in [&POWER, &SIGNED_POWER] {
+                assert_eq!(scale_raw_field(raw, descriptor).unwrap(), value);
+                assert_eq!(written(descriptor, value.clone()).unwrap(), raw);
+            }
         }
         for value in [-2_000_000_001, 2_294_967_296, i64::MIN, i64::MAX] {
             assert!(matches!(

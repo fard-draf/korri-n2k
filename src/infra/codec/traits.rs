@@ -11,10 +11,12 @@ pub trait PgnData: Sized + FieldAccess {
     /// Deserialize a payload into an instance of the struct.
     /// The default implementation delegates to generated code.
     ///
-    /// A payload that ends before the repetitions its counter announces decodes with
-    /// the complete ones, and the struct's count is theirs: re-encoding it sends a
-    /// shorter message, not the announced count. `for_each_field` still reports the
-    /// raw counter.
+    /// A payload may end before the repetitions its counter announces. When they have
+    /// a fixed size and end the message, it decodes with the complete ones, and the
+    /// struct's count is theirs: re-encoding sends that count, not the announced one.
+    /// `for_each_field` still reports the raw counter. When they carry variable text
+    /// (129285) or fields follow them (130571), what is missing cannot be told: the
+    /// payload may be rejected, or following bytes read as a repetition.
     fn from_payload(payload: &[u8]) -> Result<Self, DeserializationError>;
 
     /// Serialize the instance into the provided buffer.
@@ -118,7 +120,8 @@ pub trait FieldAccess {
     ///
     /// Returns `Some(count)` (possibly 0) or `None` if the array does not exist.
     ///
-    /// Invariant: the value must always be ≤ `max_repetitions` defined by the descriptor.
+    /// Invariant: ≤ `max_repetitions` defined by the descriptor, or the counter's
+    /// "not available" value, which stands for no entry.
     ///
     /// Default implementation returns `None` (PGNs without repeating fields).
     fn repetitive_count(&self, _array_id: &'static str) -> Option<usize> {
