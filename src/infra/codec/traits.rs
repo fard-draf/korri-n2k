@@ -10,6 +10,11 @@ use crate::error::{DeserializationError, SerializationError};
 pub trait PgnData: Sized + FieldAccess {
     /// Deserialize a payload into an instance of the struct.
     /// The default implementation delegates to generated code.
+    ///
+    /// A payload that ends before the repetitions its counter announces decodes with
+    /// the complete ones, and the struct's count is theirs: re-encoding it sends a
+    /// shorter message, not the announced count. `for_each_field` still reports the
+    /// raw counter.
     fn from_payload(payload: &[u8]) -> Result<Self, DeserializationError>;
 
     /// Serialize the instance into the provided buffer.

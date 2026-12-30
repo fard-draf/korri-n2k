@@ -73,6 +73,21 @@ fn group_starting_at(
         .find(|(_, rfs)| rfs.start_field_index == field_idx)
 }
 
+/// Returns `true` when `count` is the all-ones "not available" value of the
+/// `rfs` counter: the group is then empty. A group without a counter has none.
+fn is_counter_unavailable(
+    descriptor: &'static PgnDescriptor,
+    rfs: &'static RepeatingFieldSet,
+    count: usize,
+) -> bool {
+    rfs.count_field_index
+        .and_then(|index| descriptor.fields.get(index))
+        .is_some_and(|field| {
+            let bits = field.bits_length.unwrap_or(8).clamp(1, 64);
+            count as u64 == u64::MAX >> (64 - bits)
+        })
+}
+
 /// Computes the repetition count for `rfs` from its raw counter reading, limited to
 /// what the payload can hold. More repetitions than the generated array holds
 /// (`max_repetitions`, 32 at most) is an error: dropping them would be a silent loss.
@@ -82,23 +97,16 @@ fn repeating_group_count(
     counter_raw: Option<usize>,
     bits_remaining: usize,
 ) -> Result<usize, DeserializationError> {
-    let count = if let Some(counter_idx) = rfs.count_field_index {
-        let counter_field = descriptor
-            .fields
-            .get(counter_idx)
-            .ok_or(DeserializationError::InvalidDataLength)?;
-        let raw = counter_raw.ok_or(DeserializationError::InvalidDataLength)?;
-        let counter_bits = counter_field.bits_length.unwrap_or(8).min(64);
-        let unavailable = (u64::MAX >> (64 - counter_bits)) as usize;
-        if raw == unavailable {
-            0
-        } else {
-            raw
-        }
-    } else {
+    if rfs.count_field_index.is_none() {
         return Err(DeserializationError::UnsupportedFieldKind {
             field_kind: crate::core::FieldKind::Unimplemented,
         });
+    }
+    let raw = counter_raw.ok_or(DeserializationError::InvalidDataLength)?;
+    let count = if is_counter_unavailable(descriptor, rfs, raw) {
+        0
+    } else {
+        raw
     };
 
     let group_bits: usize = descriptor
@@ -355,8 +363,19 @@ pub fn serialize<T: FieldAccess>(
                 },
             )?;
 
-            // 2. Clamp the counter against the allowed maximum
-            let count = count.min(rfs.max_repetitions);
+            // 2. The counter is already written: the group must hold what it announces.
+            let count = if is_counter_unavailable(descriptor, rfs, count) {
+                0
+            } else if count > rfs.max_repetitions {
+                return Err(SerializationError::ValueOutOfRange {
+                    field_id: rfs
+                        .count_field_index
+                        .and_then(|index| descriptor.fields.get(index))
+                        .map_or(rfs.array_id, |counter| counter.id),
+                });
+            } else {
+                count
+            };
 
             // 3. Serialize every element of the repeating group
             for elem_idx in 0..count {

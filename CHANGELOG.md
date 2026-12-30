@@ -89,6 +89,12 @@ instead of rejected.
 - **BREAKING**: `FieldDescriptor::resolution`, the `resolution` of generated
   lookup metadata and `scaled_value_fits_f32` use `f64` instead of `f32`. The
   Rust types of the generated fields do not change. See the matching fix below.
+- **BREAKING**: encoding a repeating group whose count exceeds its capacity
+  fails with `ValueOutOfRange`, on the counter field or on the array when the
+  group has none (126464, 129796, 129805). It used to announce the requested
+  count and write only the groups that fit: a 129540 announcing 33 satellites
+  carried 18. An all-ones counter ("not available") is sent without groups; it
+  used to be followed by a full array of empty ones.
 - **BREAKING**: `ClaimStatus` gains `NameConflict`; handle it in exhaustive
   matches. A pending attempt with an external duplicate NAME becomes silent,
   without sending Cannot Claim. A held address is retained and defended at most

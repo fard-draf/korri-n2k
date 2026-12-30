@@ -2,8 +2,11 @@
 //! hides a factor or an offset wrong the same way twice. Expected bytes come from
 //! the CANboat layout, never from the encoder.
 use korri_n2k::error::SerializationError;
+use korri_n2k::infra::codec::engine::for_each_field;
 use korri_n2k::infra::codec::traits::PgnData;
 use korri_n2k::protocol::messages::*;
+#[cfg(feature = "full-pgns")]
+use korri_n2k::{core::PgnValue, infra::codec::traits::FieldAccess};
 
 fn encode<T: PgnData>(pgn: &T) -> Result<Vec<u8>, SerializationError> {
     let mut buffer = [0u8; 256];
@@ -75,4 +78,94 @@ fn a_value_within_half_a_step_of_the_limit_rounds_onto_it() {
         wind.wind_speed = speed;
         assert!(is_out_of_range(encode(&wind), "WindSpeed"), "{speed}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Repeating groups: 129540, a counter at byte 2 and 12-byte groups, 18 at most.
+// ---------------------------------------------------------------------------
+
+fn satellites(count: usize) -> Pgn129540 {
+    let mut pgn = Pgn129540::new();
+    pgn.prns_count = count;
+    pgn
+}
+
+#[test]
+fn a_counter_past_the_group_capacity_is_refused() {
+    assert_eq!(encode(&satellites(18)).unwrap().len(), 3 + 18 * 12);
+    // 257 and 511 would be written as 1 and 255 in the 8-bit counter.
+    for count in [19, 33, 254, 256, 257, 511] {
+        assert!(
+            is_out_of_range(encode(&satellites(count)), "SatsInView"),
+            "{count}"
+        );
+    }
+}
+
+#[test]
+fn a_not_available_counter_is_sent_without_groups() {
+    let bytes = encode(&satellites(255)).unwrap();
+    assert_eq!(bytes.len(), 3);
+    assert_eq!(bytes[2], 0xFF);
+}
+
+#[cfg(feature = "full-pgns")]
+#[test]
+fn a_16_bit_counter_uses_its_own_sentinel() {
+    let mut pgn = Pgn130073::new();
+    let array_id = Pgn130073::PGN_130073_DESCRIPTOR.repeating_field_sets[0].array_id;
+    let counter = {
+        let descriptor = &Pgn130073::PGN_130073_DESCRIPTOR;
+        descriptor.fields[descriptor.repeating_field_sets[0]
+            .count_field_index
+            .unwrap()]
+        .id
+    };
+    pgn.set_repetitive_count(array_id, 0).unwrap();
+    let empty = encode(&pgn).unwrap();
+
+    pgn.field_mut(counter, PgnValue::U16(255)).unwrap();
+    assert!(is_out_of_range(encode(&pgn), counter));
+    pgn.field_mut(counter, PgnValue::U16(u16::MAX)).unwrap();
+    assert_eq!(encode(&pgn).unwrap().len(), empty.len());
+}
+
+/// 126464 has no counter: nothing on the wire tells the count, so there is no
+/// sentinel and the error names the group.
+#[cfg(feature = "full-pgns")]
+#[test]
+fn a_group_without_counter_is_bounded_too() {
+    let descriptor = &Pgn126464::PGN_126464_DESCRIPTOR;
+    let group = &descriptor.repeating_field_sets[0];
+    assert_eq!(group.count_field_index, None);
+    assert_eq!(group.max_repetitions, 32);
+    let mut pgn = Pgn126464::new();
+    pgn.set_repetitive_count(group.array_id, 32).unwrap();
+    assert_eq!(encode(&pgn).unwrap().len(), 1 + 32 * 3);
+    pgn.pgns_count = 33;
+    assert!(is_out_of_range(encode(&pgn), group.array_id));
+}
+
+/// Kept on purpose: refusing the message would lose its valid fields.
+#[test]
+fn a_received_group_cut_short_yields_the_complete_repetitions() {
+    let mut payload = vec![0, 0xFC, 3];
+    payload.extend([1u8; 2 * 12 + 5]);
+    let decoded = Pgn129540::from_payload(&payload).unwrap();
+    assert_eq!(decoded.prns_count, 2);
+
+    // The announced count stays visible to the field visitor.
+    let mut announced = None;
+    let mut groups = 0;
+    for_each_field(
+        descriptor(129540).unwrap(),
+        &payload,
+        |field, reading| match field.id {
+            "SatsInView" => announced = reading.raw,
+            "Prn" => groups += 1,
+            _ => {}
+        },
+    )
+    .unwrap();
+    assert_eq!((announced, groups), (Some(3), 2));
 }
