@@ -129,7 +129,9 @@ fn a_16_bit_counter_uses_its_own_sentinel() {
     pgn.field_mut(counter, PgnValue::U16(u16::MAX)).unwrap();
     let bytes = encode(&pgn).unwrap();
     assert_eq!(bytes.len(), empty.len());
-    assert_eq!(bytes[4..6], [0xFF, 0xFF]);
+    // Nitems, the second 16-bit field.
+    assert_eq!(counter, "Nitems");
+    assert_eq!(bytes[2..4], [0xFF, 0xFF]);
 }
 
 /// 126464 has no counter: nothing on the wire tells the count, so there is no
