@@ -86,6 +86,12 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: on targets without atomic read-modify-write (riscv32imc,
+  thumbv6m), a binary that builds messages to send needs a `critical-section`
+  implementation, or linking fails on `_critical_section_1_0_acquire`.
+  `esp-hal` provides one by default, `cortex-m` with its
+  `critical-section-single-core` feature. The `embassy` runner already needed it. Decoding
+  and the claim engine alone do not, and other targets do not change.
 - **BREAKING**: `FieldDescriptor::resolution`, the `resolution` of generated
   lookup metadata and `scaled_value_fits_f32` use `f64` instead of `f32`. The
   Rust types of the generated fields do not change. See the matching fix below.
@@ -262,6 +268,12 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- On targets without atomic read-modify-write, such as the ESP32-C3,
+  `FastPacketBuilder::new()` updated its sequence counter in an unsynchronised
+  `static mut`. A message built in an interrupt could take the identifier of the
+  one it preempted, and a receiver could mix the two if they shared a PGN and a
+  source. Tasks of a single executor were not affected. The crate now forbids
+  `unsafe` code.
 - CANboat's `Offset` was ignored, on 33 fields of 17 PGNs outside the default
   manifest: AC power and power factor (65006 to 65029), and the Peukert
   exponent of 127513. A raw 2000001000 read as 2000001000 W instead of 1000 W,

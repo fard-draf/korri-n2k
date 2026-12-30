@@ -635,6 +635,7 @@ dependencies = [
 name = "korri-n2k"
 version = "0.7.1"
 dependencies = [
+ "critical-section",
  "defmt 0.3.100",
  "embassy-sync 0.6.2",
  "futures-util",

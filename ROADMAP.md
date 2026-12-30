@@ -48,9 +48,10 @@ certification documents.
 
 ## 2. Close safety and data-integrity gaps before expanding scope
 
-- [ ] Make Fast Packet sequence allocation safe on supported targets without
-      8-bit atomics. A safe API must not rely on callers to synchronise access
-      to a shared `static mut`. Review the remaining unsafe/concurrency paths.
+- [x] Make Fast Packet sequence allocation safe on supported targets without
+      atomic read-modify-write, with a critical section. It was the only
+      `unsafe` of the crate, which now forbids it; `ClaimedAddress` only loads
+      and stores atomically.
 - [ ] Make `new()` on a proprietary variant initialise its `Match` fields;
       test expected wire bytes and dispatch back to the intended variant.
       Treat overlapping variant definitions as a separate limitation.
