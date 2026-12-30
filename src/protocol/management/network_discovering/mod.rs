@@ -7,8 +7,9 @@
 //!
 //! # Behind an address supervisor
 //!
-//! The runner arbitrates every frame, then forwards it to `AddressFrames`. Feed
-//! the requester from there, with a timer of your own. Under `tokio`:
+//! The runner arbitrates every frame received from the bus, then forwards it to
+//! `AddressFrames`. Feed the requester from there, with a timer of your own and
+//! `futures-util` (`default-features = false` is enough). Under `tokio`:
 //!
 #![cfg_attr(feature = "tokio", doc = "```rust,no_run")]
 #![cfg_attr(not(feature = "tokio"), doc = "```rust,ignore")]
@@ -34,7 +35,8 @@
 //!     mut on_frame: impl FnMut(CanFrame),
 //! ) -> Option<usize> {
 //!     let source = handle.claimed_address()?;
-//!     // Claims queued before the request may be stale: keep them out.
+//!     // Claims queued before the request may be stale: keep them out. Best effort,
+//!     // tokio may end this early on a backlog over about a hundred frames.
 //!     while let Some(Some(frame)) = frames.recv().now_or_never() {
 //!         on_frame(frame);
 //!     }
@@ -69,16 +71,26 @@
 //! }
 //! ```
 //!
-//! Under `embassy`, the handle and frames types take a lifetime and a capacity,
-//! `send_raw_frame` returns `()` and `recv` returns a plain `CanFrame`: drop
-//! `.ok()?`, match `Some(frame)`, and use `on_frame(frame); Some(frame)`. A
-//! stopped runner closes no channel there: queueing blocks once the command
-//! channel is full, so bound the whole call with a timeout. Dropping it is safe.
+//! Under `embassy`, change these lines:
+//!
+//! - signature: `discover<const CMD: usize, const CAP: usize>`, with
+//!   `&AddressHandle<'_, CMD>` and `&mut AddressFrames<'_, CAP>`;
+//! - drain: `while let Some(frame) = frames.recv().now_or_never()`;
+//! - request: `handle.send_raw_frame(&request).await;`
+//! - reception: `on_frame(frame); Some(frame)`.
+//!
+//! Queueing waits as long as the command channel is full, under `embassy` even
+//! after the runner stopped. Bound the whole call with a timeout if that
+//! matters: dropping it is safe.
+//!
+//! Use `poll_with_diagnostic` instead of `poll` to learn that a NAME was seen at
+//! two addresses.
 //!
 //! # What the catalogue does not prove
 //!
-//! `Done(n)` counts observed claims, this node's included when seeded as above.
-//! It is not the number of devices present. Entries can be missing when:
+//! `Done(n)` counts the entries left once the observed claims are reconciled,
+//! this node's included when seeded as above. It is not the number of devices
+//! present. Entries can be missing when:
 //!
 //! - the request left late or never. `send_raw_frame` confirms queueing only,
 //!   while the 300 ms window starts at `tx_sent`. Queued commands go first, and

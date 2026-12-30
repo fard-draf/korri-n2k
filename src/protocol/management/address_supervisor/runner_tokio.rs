@@ -295,8 +295,8 @@ impl AddressHandle {
             .map_err(|_| AddressHandleError::RunnerGone)
     }
 
-    /// Queue a frame. Returns once it is in the channel, before the runner has
-    /// taken it: see [`AddressHandle::send_pgn`].
+    /// Queue a frame. Returns once it is in the channel, without waiting for the
+    /// runner to take it: see [`AddressHandle::send_pgn`].
     pub async fn send_raw_frame(&self, frame: &CanFrame) -> Result<(), AddressHandleError> {
         let command = SupervisorCommand::SendRawFrame(*frame);
         self.sender

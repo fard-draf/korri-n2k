@@ -298,6 +298,7 @@ async fn a_request_queued_from_a_lost_address_is_never_sent() {
 }
 
 #[tokio::test(start_paused = true)]
+// A frame ready exactly at the deadline is covered by the engine's own tests.
 async fn discovery_ends_on_time_under_sustained_reception() {
     with_node(core::future::pending(), async |mut node| {
         let mut host = node.host.clone();
@@ -325,11 +326,17 @@ async fn a_runner_stopped_during_discovery_ends_it_without_a_catalogue() {
     let stopped = async { stopped.await.unwrap() };
     with_node(stopped, async |mut node| {
         let mut host = node.host.clone();
+        let start = Instant::now();
         let (count, ()) = tokio::join!(timeout(Duration::from_secs(1), node.discover()), async {
             assert_eq!(next_sent(&mut host).await, (REQUEST, MY_ADDRESS));
             stop.send(()).unwrap();
         });
         assert_eq!(count.expect("discovery must end"), None);
+        // Only tokio closes the channel; embassy waits for the end of the window.
+        assert_eq!(
+            start.elapsed() < Duration::from_millis(300),
+            cfg!(feature = "tokio")
+        );
     })
     .await;
 }

@@ -400,6 +400,7 @@ instead of rejected.
   claim engine for 300 ms, so a competing claim received meanwhile was neither
   defended against nor obeyed. Migration: feed `AddressRequester` from
   `AddressFrames` and queue its request with `AddressHandle::send_raw_frame`.
+  Without a runtime, give each frame to both engines.
   The `network_discovering` module documentation has the complete loop and
   lists what a catalogue does not prove.
 - **BREAKING**: `ClaimError`, which only that function returned. `ClaimFault`
