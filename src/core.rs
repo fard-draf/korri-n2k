@@ -68,6 +68,8 @@ pub enum FieldKind {
 /// 24-bit field reaches `0xFFFFFF` (its "not available" raw) and needs an `f64`,
 /// unless its resolution is a power of two: the product then only moves the
 /// exponent and stays exact.
+/// An offset is not taken into account: CANboat has none on a scaled field over 16
+/// bits, where the `f32` keeps enough room for it.
 /// The engine and the generator both decide the Rust type with this function, from
 /// the same resolution.
 pub const fn scaled_value_fits_f32(bits: u32, signed: bool, resolution: f64) -> bool {
@@ -94,13 +96,17 @@ pub struct FieldDescriptor {
     pub bits_length_var: Option<u32>,
     /// 6. Absolute bit offset for the first bit.
     pub bits_offset: Option<u32>,
-    /// 7. Indicates whether numbers are signed.
+    /// 7. Whether the raw value is two's complement.
+    ///
+    /// `None` with an `offset`: the raw is then unsigned, even though the physical value may be negative.
     pub is_signed: Option<bool>,
     /// 8. Resolution factor to apply, when relevant.
     ///
     /// Physical values are computed in `f64`. A field scaled over more than 53 bits (129029 at 1e-16) does not
     /// give every raw back: near 90 degrees an `f64` steps by about 142 units.
     pub resolution: Option<f64>,
+    /// Added to the scaled raw, in physical units (CANboat `Offset`). `Number` only.
+    pub offset: Option<i32>,
     /// 9. Direct lookup enumeration identifier.
     pub enum_direct_name: Option<&'static str>,
     /// 10. Indirect lookup identifier.

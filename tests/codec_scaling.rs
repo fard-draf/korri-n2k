@@ -169,3 +169,129 @@ fn a_received_group_cut_short_yields_the_complete_repetitions() {
     .unwrap();
     assert_eq!((announced, groups), (Some(3), 2));
 }
+
+// ---------------------------------------------------------------------------
+// Offset (J1939 "Excess-K"): the raw is unsigned, whatever CANboat's `Signed`.
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "full-pgns")]
+mod offset {
+    use super::*;
+    use korri_n2k::core::Availability;
+
+    /// 1000 W is `E8 97 35 77` in CANboat's own tests (v9.1.0,
+    /// `crates/canboat/tests/format_message.rs`).
+    #[test]
+    fn ac_power_is_read_and_written_from_minus_two_gigawatts() {
+        for (raw, watts) in [
+            ([0xE8, 0x97, 0x35, 0x77], 1000i64),
+            ([0x00, 0x00, 0x00, 0x00], -2_000_000_000),
+            ([0x00, 0x28, 0x6B, 0xEE], 2_000_000_000),
+        ] {
+            let mut payload = [0u8; 8];
+            payload[..4].copy_from_slice(&raw);
+            payload[4..].copy_from_slice(&raw);
+            let decoded = Pgn65007::from_payload(&payload).unwrap();
+            assert_eq!(decoded.real_power, watts);
+            assert_eq!(decoded.apparent_power, watts);
+
+            let mut power = Pgn65007::new();
+            power.real_power = watts;
+            power.apparent_power = watts;
+            assert_eq!(encode(&power).unwrap(), payload, "{watts}");
+        }
+    }
+
+    #[test]
+    fn ac_power_past_the_field_is_refused() {
+        for watts in [-2_000_000_001, 2_294_967_296, i64::MIN, i64::MAX] {
+            let mut power = Pgn65007::new();
+            power.real_power = watts;
+            assert!(is_out_of_range(encode(&power), "RealPower"), "{watts}");
+        }
+    }
+
+    #[test]
+    fn not_available_ac_power_keeps_its_raw() {
+        let payload = [0xFF; 8];
+        let decoded = Pgn65007::from_payload(&payload).unwrap();
+        assert_eq!(encode(&decoded).unwrap(), payload);
+        for_each_field(descriptor(65007).unwrap(), &payload, |field, reading| {
+            assert_eq!(reading.availability, Availability::NotAvailable);
+            assert_eq!(decoded.field(field.id), Some(reading.value));
+        })
+        .unwrap();
+    }
+
+    /// Power factor: 2^-14 per unit from -1.
+    #[test]
+    fn power_factor_is_offset() {
+        for (raw, factor) in [(0u16, -1.0f32), (16_384, 0.0), (32_768, 1.0)] {
+            let mut payload = [0u8; 8];
+            payload[4..6].copy_from_slice(&raw.to_le_bytes());
+            assert_eq!(
+                Pgn65006::from_payload(&payload).unwrap().power_factor,
+                factor
+            );
+            let mut pgn = Pgn65006::new();
+            pgn.power_factor = factor;
+            assert_eq!(encode(&pgn).unwrap()[4..6], raw.to_le_bytes());
+        }
+    }
+
+    /// Peukert exponent, byte 6: 0.002 per unit from 1.
+    #[test]
+    fn peukert_exponent_is_offset() {
+        let mut payload = [0u8; 10];
+        payload[6] = 100;
+        let decoded = Pgn127513::from_payload(&payload).unwrap();
+        assert!((decoded.peukert_exponent - 1.2).abs() < 1e-6);
+
+        let mut battery = Pgn127513::new();
+        battery.peukert_exponent = 1.2;
+        assert_eq!(encode(&battery).unwrap()[6], 100);
+        battery.peukert_exponent = 0.9;
+        assert!(is_out_of_range(encode(&battery), "PeukertExponent"));
+    }
+
+    /// Every offset CANboat 9.1.0 publishes, so that none is dropped silently.
+    #[test]
+    fn every_canboat_offset_reaches_its_descriptor() {
+        let found: Vec<_> = (0..=0x1FFFF)
+            .filter_map(descriptor)
+            .flat_map(|pgn| pgn.fields.iter().map(move |field| (pgn.id, field)))
+            .filter_map(|(pgn, field)| field.offset.map(|offset| (pgn, field, offset)))
+            .collect();
+        for (pgn, field, offset) in &found {
+            assert_eq!(field.is_signed, None, "{pgn} {}", field.id);
+            let expected = match field.id {
+                "RealPower" | "ApparentPower" | "ReactivePower" => -2_000_000_000,
+                "PowerFactor" => -1,
+                "PeukertExponent" => 1,
+                other => panic!("unexpected offset on {pgn} {other}"),
+            };
+            assert_eq!(*offset, expected, "{pgn} {}", field.id);
+        }
+        assert_eq!(found.len(), 33);
+    }
+
+    macro_rules! new_encodes {
+        ($($pgn:ident),+) => {$(
+            assert!(encode(&$pgn::new()).is_ok(), stringify!($pgn));
+        )+};
+    }
+
+    #[test]
+    fn new_stays_encodable_and_means_zero_power() {
+        new_encodes!(
+            Pgn65006, Pgn65007, Pgn65009, Pgn65010, Pgn65012, Pgn65013, Pgn65015, Pgn65016,
+            Pgn65019, Pgn65020, Pgn65022, Pgn65023, Pgn65025, Pgn65026, Pgn65028, Pgn65029,
+            Pgn127513
+        );
+        // 0 W, not the raw 0 that a receiver reads as -2 GW.
+        assert_eq!(
+            encode(&Pgn65007::new()).unwrap(),
+            [0x00, 0x94, 0x35, 0x77, 0x00, 0x94, 0x35, 0x77]
+        );
+    }
+}

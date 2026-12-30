@@ -660,11 +660,15 @@ fn scale_raw_field(
                 let bits = field_desc
                     .bits_length
                     .ok_or(DeserializationError::InvalidDataLength)?;
+                let scaled = raw_val as f64 * res + f64::from(field_desc.offset.unwrap_or(0));
                 if scaled_value_fits_f32(bits, false, res) {
-                    PgnValue::F32((raw_val as f64 * res) as f32)
+                    PgnValue::F32(scaled as f32)
                 } else {
-                    PgnValue::F64(raw_val as f64 * res)
+                    PgnValue::F64(scaled)
                 }
+            } else if let Some(offset) = field_desc.offset {
+                // The generator refuses an offset past 32 bits, so nothing wraps.
+                PgnValue::I64((raw_val as i64).wrapping_add(offset.into()))
             } else {
                 match field_desc.bits_length {
                     Some(1..=8) => PgnValue::U8(raw_val as u8),
@@ -763,6 +767,11 @@ fn write_field(
                 writer
                     .write_u64(raw, bit_length as u8)
                     .map_err(|e| SerializationError::BitWriteError { err: e })?;
+            } else if let Some(offset) = field_desc.offset {
+                let int_val = pgn_value_to_i64(value)
+                    .map_err(|e| SerializationError::CodecError { source: e })?;
+                let raw = i128::from(int_val) - i128::from(offset);
+                write_integer(writer, field_desc, raw, bit_length, false)?;
             } else if signed {
                 let int_val = pgn_value_to_i64(value)
                     .map_err(|e| SerializationError::CodecError { source: e })?;
@@ -1038,7 +1047,7 @@ fn write_integer(
         .map_err(|e| SerializationError::BitWriteError { err: e })
 }
 
-/// Undoes a field's resolution and returns the raw `bits`-wide pattern to write.
+/// Undoes a field's offset and resolution and returns the raw `bits`-wide pattern to write.
 /// The value is rounded half away from zero: truncating instead would shift every
 /// scaled value one LSB towards zero (23.767 at a resolution of 0.001 divides to
 /// 23766.999… and came back as 23.766). `f64::round` lives in `std`, which this
@@ -1064,7 +1073,7 @@ fn quantize(
             field_name: field_desc.id,
         });
     }
-    let scaled = value / resolution;
+    let scaled = (value - f64::from(field_desc.offset.unwrap_or(0))) / resolution;
     if !scaled.is_finite() {
         return Err(out_of_range);
     }

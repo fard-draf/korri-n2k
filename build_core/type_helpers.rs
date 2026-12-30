@@ -27,9 +27,25 @@ pub(crate) fn generate_repr_attribute(max_value: u32) -> &'static str {
         65_536..=4_294_967_295 => "u32",
     }
 }
-/// Determine whether a field is signed.
+/// Non-zero offset of a field. The engine applies it to `Number` only, and adds it
+/// to an integer raw in an `i64`: refuse the build rather than decode a wrong value.
+pub(crate) fn field_offset(field: &Fields) -> Result<Option<i32>, BuildError> {
+    let offset = field.offset.filter(|&offset| offset != 0);
+    let is_supported = map_to_fieldkind(field) == FieldKind::Number
+        && field.bits_length.is_some_and(|bits| bits <= 32);
+    if offset.is_some() && !is_supported {
+        return Err(BuildError::BitLengthErr {
+            path: field.id.clone(),
+            comment: "Offset is only supported on a NUMBER of at most 32 bits",
+        });
+    }
+    Ok(offset)
+}
+
+/// Determine whether the raw value of a field is two's complement. CANboat marks
+/// some offset fields as signed, but their raw is unsigned: the offset carries the sign.
 pub(crate) fn is_signed_type(field: &Fields) -> Result<bool, BuildError> {
-    Ok(matches!(field.signed, Some(true)))
+    Ok(field.signed == Some(true) && field_offset(field)?.is_none())
 }
 
 /// Map a Rust type string (e.g. "i16") to the appropriate `PgnValue` variant.
@@ -223,6 +239,10 @@ pub(crate) fn map_type(
                     field.resolution.unwrap_or(1.0),
                 );
                 return Ok(if fits_f32 { "f32" } else { "f64" }.to_string());
+            }
+            // An unsigned 32-bit raw plus a negative offset fits neither u32 nor i32.
+            if field_offset(field)?.is_some() {
+                return Ok("i64".to_string());
             }
             // Otherwise rely on bit length and signedness.
             let is_signed = is_signed_type(field)?;

@@ -89,6 +89,10 @@ instead of rejected.
 - **BREAKING**: `FieldDescriptor::resolution`, the `resolution` of generated
   lookup metadata and `scaled_value_fits_f32` use `f64` instead of `f32`. The
   Rust types of the generated fields do not change. See the matching fix below.
+- **BREAKING**: `FieldDescriptor` gains `offset: Option<i32>`, and `is_signed`
+  is `None` on a field that has one. The 24 AC power fields of 65006 to 65029
+  are now `i64` instead of `i32` (`full-pgns` or a custom manifest). See the
+  matching fix below.
 - **BREAKING**: encoding a repeating group whose count exceeds its capacity
   fails with `ValueOutOfRange`, on the counter field or on the array when the
   group has none (126464, 129796, 129805). It used to announce the requested
@@ -258,6 +262,12 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- CANboat's `Offset` was ignored, on 33 fields of 17 PGNs outside the default
+  manifest: AC power and power factor (65006 to 65029), and the Peukert
+  exponent of 127513. A raw 2000001000 read as 2000001000 W instead of 1000 W,
+  raws from 2^31 up read as negative, and `Pgn65007::new()` sent a raw 0, which
+  means -2 GW. `new()` now sends 0 W, and 1.0 for the Peukert exponent, whose
+  range starts there.
 - Scaled values carried the error of an `f32` resolution: writing latitude 90
   in 129025 sent 899999989 instead of 900000000, and reading 900000000 gave
   90.00000105, about 12 cm off (23 cm at longitude 180). Round trips hid it,

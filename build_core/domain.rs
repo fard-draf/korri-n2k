@@ -352,6 +352,9 @@ pub(crate) struct Fields {
     /// 8. Optional resolution factor.
     #[serde(rename = "Resolution")]
     pub resolution: Option<f64>,
+    /// Physical value of raw 0 (J1939 "Excess-K"). The raw is then unsigned.
+    #[serde(rename = "Offset")]
+    pub offset: Option<i32>,
     /// 9. Direct lookup enumeration name (if any).
     #[serde(rename = "LookupEnumeration")]
     pub enum_direct_name: Option<String>,
