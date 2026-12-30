@@ -29,11 +29,15 @@ tokio = { version = "1.47.1", optional = true, default-features = false, feature
 thiserror-no-std = "2.0"
 futures-util = { version = "0.3", default-features = false }
 # Only the supervisor uses it, and no supervisor is compiled without a runtime.
-# Targets without native atomics (thumbv6m, riscv32imc) need
-# `portable-atomic/critical-section` enabled by the final binary.
+# It only loads and stores, so it needs no `portable-atomic` feature on any target.
 portable-atomic = { version = "1.13", default-features = false, optional = true }
 
 defmt = { version = "0.3", optional = true }
+
+# The Fast Packet sequence counter needs it where there is no atomic read-modify-write
+# (riscv32imc, thumbv6m). The final binary provides the implementation, usually its HAL.
+[target.'cfg(not(target_has_atomic = "8"))'.dependencies]
+critical-section = "1.1"
 
 [dev-dependencies]
 critical-section = { version = "1.1", features = ["std"] }

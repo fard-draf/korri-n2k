@@ -10,11 +10,10 @@ use core::sync::atomic::{AtomicU8, Ordering};
 #[cfg(target_has_atomic = "8")]
 static GLOBAL_SEQUENCE_ID: AtomicU8 = AtomicU8::new(0);
 
+// Without atomic read-modify-write, the counter is only touched in a critical section.
 #[cfg(not(target_has_atomic = "8"))]
-// Warning: this branch is only safe when the caller guarantees exclusive access
-// (single-thread execution or interrupts disabled during construction). On MCUs without
-// atomics, wrap the call in a critical section if multiple contexts can emit concurrently.
-static mut GLOBAL_SEQUENCE_ID: u8 = 0;
+static GLOBAL_SEQUENCE_ID: critical_section::Mutex<core::cell::Cell<u8>> =
+    critical_section::Mutex::new(core::cell::Cell::new(0));
 
 fn next_sequence_id() -> u8 {
     #[cfg(target_has_atomic = "8")]
@@ -28,11 +27,12 @@ fn next_sequence_id() -> u8 {
     }
 
     #[cfg(not(target_has_atomic = "8"))]
-    unsafe {
-        let current = GLOBAL_SEQUENCE_ID & 0x07;
-        GLOBAL_SEQUENCE_ID = (current + 1) & 0x07;
+    critical_section::with(|cs| {
+        let counter = GLOBAL_SEQUENCE_ID.borrow(cs);
+        let current = counter.get();
+        counter.set((current + 1) & 0x07);
         current
-    }
+    })
 }
 
 #[derive(Debug)]
@@ -121,9 +121,9 @@ impl<'a> FastPacketBuilder<'a> {
     /// 8 bytes is a single raw frame.
     ///
     /// # Concurrency
-    /// On platforms without 8-bit atomics, the sequence identifier relies on a `static mut`.
-    /// Callers must ensure no concurrent Fast Packet builder runs at the same time (disable
-    /// interrupts or enter a critical section).
+    /// Safe to call from several tasks and interrupts. Without 8-bit atomics, the sequence
+    /// counter is updated in a critical section, whose `critical-section` implementation
+    /// comes from the final binary.
     pub fn new(pgn: u32, source_address: u8, destination: Option<u8>, payload: &'a [u8]) -> Self {
         Self {
             pgn,

@@ -40,9 +40,13 @@
 //! - PGNs with runtime-sized fields or several repeating groups are not
 //!   generated (126208); repeating groups without a counter (126464, 129796,
 //!   129805) are rejected by `from_payload()`.
+//! - On targets without atomic read-modify-write (riscv32imc, thumbv6m), building a
+//!   message to send needs a `critical-section` implementation in the final binary,
+//!   usually a feature of the HAL. Decoding does not.
 //! - A maximum Fast Packet send blocks the runner for at least 62 ms.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![allow(async_fn_in_trait)]
+#![forbid(unsafe_code)]
 // The README's self-contained snippets are compiled and run as doctests, so a
 // signature cannot change without the documentation failing with it.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
