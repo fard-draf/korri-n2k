@@ -625,9 +625,9 @@ fn scale_raw_field(
                         .bits_length
                         .ok_or(DeserializationError::InvalidDataLength)?;
                     if scaled_value_fits_f32(bits, true, res) {
-                        PgnValue::F32(signed_val as f32 * res)
+                        PgnValue::F32((signed_val as f64 * res) as f32)
                     } else {
-                        PgnValue::F64(signed_val as f64 * res as f64)
+                        PgnValue::F64(signed_val as f64 * res)
                     }
                 } else {
                     match field_desc.bits_length {
@@ -642,9 +642,9 @@ fn scale_raw_field(
                     .bits_length
                     .ok_or(DeserializationError::InvalidDataLength)?;
                 if scaled_value_fits_f32(bits, false, res) {
-                    PgnValue::F32(raw_val as f32 * res)
+                    PgnValue::F32((raw_val as f64 * res) as f32)
                 } else {
-                    PgnValue::F64(raw_val as f64 * res as f64)
+                    PgnValue::F64(raw_val as f64 * res)
                 }
             } else {
                 match field_desc.bits_length {
@@ -661,7 +661,7 @@ fn scale_raw_field(
 
         FieldKind::Date | FieldKind::Mmsi => {
             let value = if let Some(res) = field_desc.resolution {
-                let scaled = raw_val as f64 * res as f64;
+                let scaled = raw_val as f64 * res;
                 if scaled_value_fits_f32(field_desc.bits_length.unwrap(), false, res) {
                     PgnValue::F32(scaled as f32)
                 } else {
@@ -690,7 +690,7 @@ fn scale_raw_field(
                 } else {
                     raw_val as f64
                 };
-                let scaled = raw * res as f64;
+                let scaled = raw * res;
                 if scaled_value_fits_f32(field_desc.bits_length.unwrap(), signed, res) {
                     PgnValue::F32(scaled as f32)
                 } else {
@@ -708,7 +708,7 @@ fn scale_raw_field(
 
         FieldKind::Time => {
             let value = if let Some(res) = field_desc.resolution {
-                let scaled = raw_val as f64 * res as f64;
+                let scaled = raw_val as f64 * res;
                 PgnValue::F64(scaled)
             } else {
                 PgnValue::U64(raw_val)
@@ -1026,13 +1026,14 @@ fn write_integer(
 /// crate does not have.
 ///
 /// A value that does not fit is an error, never a wrapped or masked number:
-/// NaN and infinities, a negative value for an unsigned field, and anything past
-/// the field's width (700.0 m/s at 0.01 is 70000 units, which a 16-bit field
-/// would silently turn into 44.64 m/s).
+/// NaN and infinities, and any value whose rounded raw is outside the field (700.0
+/// m/s at 0.01 is 70000 units, which a 16-bit field would silently turn into 44.64
+/// m/s). A value within half a step of a limit rounds onto it, so -0.001 m/s in an
+/// unsigned field is 0: computation noise around zero is not an error.
 fn quantize(
     field_desc: &'static FieldDescriptor,
     value: f64,
-    resolution: f32,
+    resolution: f64,
     bits: u32,
     signed: bool,
 ) -> Result<u64, SerializationError> {
@@ -1044,7 +1045,7 @@ fn quantize(
             field_name: field_desc.id,
         });
     }
-    let scaled = value / resolution as f64;
+    let scaled = value / resolution;
     if !scaled.is_finite() {
         return Err(out_of_range);
     }

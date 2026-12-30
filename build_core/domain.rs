@@ -35,7 +35,7 @@ pub(crate) struct VariantMetaData {
     pub(crate) name: String,
     pub(crate) value: u32,
     pub(crate) field_type: String,
-    pub(crate) resolution: Option<f32>,
+    pub(crate) resolution: Option<f64>,
     pub(crate) unit: Option<String>,
     pub(crate) bits: String,
     pub(crate) lookup_bit_enum: Option<String>,
@@ -81,7 +81,7 @@ pub(crate) struct FieldTypeEnumValues {
     #[serde(rename = "FieldType")]
     pub(crate) fieldtype: String,
     #[serde(rename = "Resolution")]
-    pub(crate) resolution: Option<f32>,
+    pub(crate) resolution: Option<f64>,
     #[serde(rename = "Unit")]
     pub(crate) unit: Option<String>,
     #[serde(rename = "Bits")]
@@ -351,7 +351,7 @@ pub(crate) struct Fields {
     pub signed: Option<bool>,
     /// 8. Optional resolution factor.
     #[serde(rename = "Resolution")]
-    pub resolution: Option<f32>,
+    pub resolution: Option<f64>,
     /// 9. Direct lookup enumeration name (if any).
     #[serde(rename = "LookupEnumeration")]
     pub enum_direct_name: Option<String>,

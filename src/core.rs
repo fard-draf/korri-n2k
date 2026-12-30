@@ -69,13 +69,13 @@ pub enum FieldKind {
 /// unless its resolution is a power of two: the product then only moves the
 /// exponent and stays exact.
 /// The engine and the generator both decide the Rust type with this function, from
-/// the same `f32` resolution.
-pub const fn scaled_value_fits_f32(bits: u32, signed: bool, resolution: f32) -> bool {
+/// the same resolution.
+pub const fn scaled_value_fits_f32(bits: u32, signed: bool, resolution: f64) -> bool {
     // shortcut: a power-of-two resolution is assumed in `f32` range, as every CANboat one.
     let bits_of_resolution = resolution.to_bits();
-    let exponent = (bits_of_resolution >> 23) & 0xFF;
+    let exponent = (bits_of_resolution >> 52) & 0x7FF;
     let is_power_of_two =
-        bits_of_resolution & 0x007F_FFFF == 0 && exponent != 0 && exponent != 0xFF;
+        bits_of_resolution & 0x000F_FFFF_FFFF_FFFF == 0 && exponent != 0 && exponent != 0x7FF;
     bits >= 1 && (bits < 24 || (bits == 24 && (signed || is_power_of_two)))
 }
 
@@ -97,7 +97,10 @@ pub struct FieldDescriptor {
     /// 7. Indicates whether numbers are signed.
     pub is_signed: Option<bool>,
     /// 8. Resolution factor to apply, when relevant.
-    pub resolution: Option<f32>,
+    ///
+    /// Physical values are computed in `f64`. A field scaled over more than 53 bits (129029 at 1e-16) does not
+    /// give every raw back: near 90 degrees an `f64` steps by about 142 units.
+    pub resolution: Option<f64>,
     /// 9. Direct lookup enumeration identifier.
     pub enum_direct_name: Option<&'static str>,
     /// 10. Indirect lookup identifier.
