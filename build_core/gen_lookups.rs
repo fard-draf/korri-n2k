@@ -315,6 +315,21 @@ fn generate_lookup_code(lookup: &dyn LookupGenerator) -> Result<String, BuildErr
         writeln!(buffer, "\t\t\tSelf::Unrecognized(raw) => raw,")?;
         writeln!(buffer, "\t\t}}")?;
         writeln!(buffer, "\t}}")?;
+        writeln!(buffer)?;
+        // `const` for the generated `new()`, which sets `Match` fields from their raw value.
+        writeln!(
+            buffer,
+            "\tpub(crate) const fn from_raw(value: {}) -> Self {{",
+            enum_repr
+        )?;
+        writeln!(buffer, "\t\tmatch value {{")?;
+        for variant_data in &variants {
+            let (field_name, value) = variant_ident(variant_data);
+            writeln!(buffer, "\t\t\t{} => Self::{},", value, field_name)?;
+        }
+        writeln!(buffer, "\t\t\tother => Self::Unrecognized(other),")?;
+        writeln!(buffer, "\t\t}}")?;
+        writeln!(buffer, "\t}}")?;
         writeln!(buffer, "}}")?;
         writeln!(buffer)?;
     }
@@ -359,13 +374,7 @@ fn generate_lookup_code(lookup: &dyn LookupGenerator) -> Result<String, BuildErr
         // `Error = Infallible`. Existing `try_from` call sites keep compiling.
         writeln!(buffer, "impl From<{}> for {} {{", enum_repr, enum_name)?;
         writeln!(buffer, "\tfn from(value: {}) -> Self {{", enum_repr)?;
-        writeln!(buffer, "\t\tmatch value {{")?;
-        for variant_data in &variants {
-            let (field_name, value) = variant_ident(variant_data);
-            writeln!(buffer, "\t\t\t{} => {}::{},", value, enum_name, field_name)?;
-        }
-        writeln!(buffer, "\t\t\tother => {}::Unrecognized(other),", enum_name)?;
-        writeln!(buffer, "\t\t}}")?;
+        writeln!(buffer, "\t\tSelf::from_raw(value)")?;
         writeln!(buffer, "\t}}")?;
         writeln!(buffer, "}}")?;
     }

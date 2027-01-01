@@ -93,6 +93,13 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `new()` on a PGN variant sets the fields that select it, such as
+  the manufacturer code, so the bytes sent change. They held the default of
+  their type: the message encoded without error, and no receiver, this crate
+  included, could recognise it. 281 variants of 114 PGNs are concerned; 60416 and
+  130821 are in the default manifest. One limit remains: `SimnetEvent` (130850)
+  as built by `new()` still reads as `SimnetAlarm`, which CANboat tells apart
+  only by a byte reserved in the former.
 - **BREAKING**: `CanIdBuildError` names what it reports, and carries no data.
   `InvalidForBroadcast` becomes `MissingDestination`, `InvalidForFocusedMessage
   { pgn }` `UnexpectedDestination` (its `pgn` held the PF byte), and

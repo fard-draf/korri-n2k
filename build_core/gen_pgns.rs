@@ -1357,12 +1357,16 @@ fn generate_new_fn(
         let field_kind = map_to_fieldkind(field);
         let field_type = map_type(field, lookup_enum_map, lookup_indir_map)?;
 
-        let value = match field_kind {
+        let value = match (field_kind, field.match_value) {
+            // The value that selects this variant: any other makes it another message.
+            (FieldKind::Lookup, Some(raw)) => format!("{}::from_raw({})", field_type, raw),
+            (_, Some(raw)) => raw.to_string(),
+
             // SPARE fields default to 0
-            FieldKind::Spare => "0".to_string(),
+            (FieldKind::Spare, None) => "0".to_string(),
 
             // RESERVED fields default to all bits set to 1
-            FieldKind::Reserved => {
+            (FieldKind::Reserved, None) => {
                 let bits = field.bits_length.unwrap_or(0);
                 if bits > 0 && bits <= 64 {
                     let val = u64::MAX >> (64 - bits);

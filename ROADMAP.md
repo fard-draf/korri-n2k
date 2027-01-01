@@ -52,7 +52,7 @@ certification documents.
       atomic read-modify-write, with a critical section. It was the only
       `unsafe` of the crate, which now forbids it; `ClaimedAddress` only loads
       and stores atomically.
-- [ ] Make `new()` on a proprietary variant initialise its `Match` fields;
+- [x] Make `new()` on a proprietary variant initialise its `Match` fields;
       test expected wire bytes and dispatch back to the intended variant.
       Treat overlapping variant definitions as a separate limitation.
 - [ ] Reject generated `MinLength` layouts whose padded tail cannot safely
