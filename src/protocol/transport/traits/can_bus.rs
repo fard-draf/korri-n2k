@@ -23,6 +23,11 @@ pub trait CanBus {
 
     /// Emit a frame on the bus. Asynchronous to accommodate non-blocking drivers.
     ///
+    /// The address runner does not call `recv` while this future is pending. A driver that waits
+    /// here for room in a full TX queue therefore stops reception, and loses frames once its RX
+    /// queue is full too. Size the TX queue for the longest burst the node sends on a busy bus:
+    /// a Fast Packet message is up to 32 frames.
+    ///
     /// An `Err` is terminal for the runner: see the trait documentation.
     async fn send(&mut self, frame: &CanFrame) -> Result<(), Self::Error>;
 
