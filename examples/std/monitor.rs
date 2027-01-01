@@ -57,8 +57,8 @@ fn print_pgn(pgn: u32, src: u8, payload: &[u8]) -> Option<u32> {
         };
         let value = format_reading(field.enum_direct_name, field.physical_unit, &reading);
         println!("{prefix} = {value}");
-        if (pgn, field.id) == (128267, "depth") {
-            assert_eq!(value, "5.2000 m");
+        if (pgn, field.name) == (128267, "Depth") {
+            assert_eq!(value, "5.200000 m");
         }
     })
     .expect("valid payload");
