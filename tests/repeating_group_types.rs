@@ -7,10 +7,12 @@ use korri_n2k::protocol::messages::*;
 /// 127503 and 127504 both repeat a `line`. Bytes written by hand from CANboat.
 #[test]
 fn ac_input_and_output_lines_are_two_types() {
-    let mut line = Pgn127504LineInfo::default();
-    line.voltage = 230.0;
-    line.current = 1.5;
-    line.frequency = 50.0;
+    let line = Pgn127504LineInfo {
+        voltage: 230.0,
+        current: 1.5,
+        frequency: 50.0,
+        ..Default::default()
+    };
     let mut output = Pgn127504::new();
     output.instance = 3;
     output.number_of_lines = 1;
