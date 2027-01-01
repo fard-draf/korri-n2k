@@ -288,7 +288,7 @@ impl<'a> AddressClaimEngine<'a> {
         }
     }
 
-    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
+    #[cfg(any(feature = "embassy", feature = "tokio"))]
     pub(in crate::protocol::management) fn name(&self) -> IsoName {
         self.my_name
     }

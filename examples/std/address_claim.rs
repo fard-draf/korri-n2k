@@ -77,11 +77,11 @@ async fn main() {
     let manager = AddressManager::new(node_bus, TokioTimer::new(), my_name, strategy)
         .expect("the NAME must be Arbitrary Address Capable");
 
-    println!("before the runner starts: {:?}", manager.claimed_address());
-
     // 4 queued commands, 8 buffered incoming frames. Pass 0 to opt out of either.
     let parts = AddressService::new(manager, 4, 8).into_parts();
     let handle = parts.handle.expect("a command channel was requested");
+
+    println!("before the runner starts: {:?}", handle.claimed_address());
 
     // Watch what the node puts on the wire.
     tokio::spawn(async move {

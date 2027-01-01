@@ -89,6 +89,8 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `AddressManager` only exists with `embassy` or `tokio`. Without
+  a runtime nothing could drive it: use `AddressClaimEngine`.
 - **BREAKING**: the type of a repeating group is named after its PGN struct:
   `LineInfo` becomes `Pgn127503LineInfo`, `PrnInfo` `Pgn129540PrnInfo` and
   `ReferenceStationTypeInfo` `Pgn129029ReferenceStationTypeInfo`. Two PGNs
@@ -441,6 +443,11 @@ instead of rejected.
   starts in the descriptor, by decoding, encoding and `for_each_field`.
 
 ### Removed
+- **BREAKING**: `AddressManager::send_pgn`, `send_payload` and
+  `claimed_address`, and `SendPgnError::NotClaimed`. They could never succeed:
+  only the runner completes a claim, and it owns the manager. Use
+  `AddressHandle`. `AddressManager::recv_until` is no longer public: it read
+  the bus in place of the claim engine.
 - **BREAKING**: `request_network_discovery`. It read the bus in place of the
   claim engine for 300 ms, so a competing claim received meanwhile was neither
   defended against nor obeyed. Migration: feed `AddressRequester` from

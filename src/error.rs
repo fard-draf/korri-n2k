@@ -186,10 +186,6 @@ pub enum SendPgnError<E: core::fmt::Debug> {
     /// CAN layer refused or failed to send the frame.
     #[error("CAN bus send error: {0:?}")]
     Send(E),
-
-    /// No address acquired yet: nothing may be emitted.
-    #[error("No address claimed")]
-    NotClaimed,
 }
 
 //==================================================================================BITREADER_ERRORS
