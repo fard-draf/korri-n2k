@@ -37,9 +37,7 @@ cargo add korri-n2k --features tokio     # or: Linux runtime
 | `tokio` | claim, send, receive on Linux (implies `std`) | no | channel buffers only |
 | `std` | host without a runtime (blocking claim, examples) | no | none |
 
-Optional: `full-pgns` (see below), `defmt` (logging through `defmt`),
-`build-download` (if `build_core/var/canboat.json` is missing, fetch it with
-`ureq` instead of `curl`/`wget`).
+Optional: `full-pgns` (see below), `defmt` (logging through `defmt`).
 
 ## Quickstart
 
@@ -170,15 +168,13 @@ assert!(range_na);
 **Flash footprint (`thumbv7em-none-eabihf`, `opt-level = "s"`, LTO):** zero
 overhead when unreferenced (the linker strips unused descriptors and tables).
 Calling `descriptor_for` + `for_each_field` + `lookup_name` pulls in every
-descriptor of the active manifest, one per PGN variant (~1.1–1.4 KB of `.rodata`
-each):
+descriptor of the active manifest, one per PGN variant (~1.3–1.7 KB of `.rodata`
+each, lookup labels included):
 
 | Manifest | PGNs | Descriptors | `.rodata` | `.text` |
 |---|---|---|---|---|
-| default | 43 | 50 | ~79 KB | +13 KB |
-| `full-pgns` | 324 | 484 | ~573 KB | +48 KB |
-
-Sizes were measured with 42 and 313 PGNs.
+| default | 43 | 50 | +85 KB | +15 KB |
+| `full-pgns` | 325 | 492 | +648 KB | +52 KB |
 
 On a microcontroller, use a custom `KORRI_N2K_MANIFEST_PATH` listing only the
 PGNs you monitor.
@@ -195,6 +191,8 @@ Guides live in the API docs ([docs.rs](https://docs.rs/korri-n2k), built with
   `into_multi_parts`): `protocol::management::address_supervisor`
 - Claim without a runtime (`AddressClaimEngine`):
   `protocol::management::address_claiming::engine`
+- Discovering devices (`AddressRequester`):
+  `protocol::management::network_discovering`
 - Fast Packet reassembly (`FastPacketAssembler`):
   `protocol::transport::fast_packet`
 - Writing a driver (`CanBus`): `protocol::transport::traits::can_bus`

@@ -21,6 +21,7 @@ fn main() {
     // `new()` covers the Fast Packet PGNs of your manifest.
     // A gateway forwarding what it cannot decode wants `with_pgns(FAST_PACKET_PGNS_ALL)`.
     let mut assembler = FastPacketAssembler::new();
+    let mut position = None;
 
     for frame in incoming_frames() {
         let pgn = frame.id.pgn();
@@ -44,9 +45,13 @@ fn main() {
                 let fix =
                     Pgn129029::from_payload(&msg.payload[..msg.len]).expect("valid GNSS Position");
                 println!("position   {:.6} {:.6}", fix.latitude, fix.longitude);
+                position = Some((fix.latitude, fix.longitude));
             }
         }
     }
+
+    let (latitude, longitude) = position.expect("the fragments complete a message");
+    assert!((latitude - 47.7223).abs() < 1e-6 && (longitude + 4.0022).abs() < 1e-6);
 }
 
 /// A millisecond clock. On a real node this is your `Clock` implementation;

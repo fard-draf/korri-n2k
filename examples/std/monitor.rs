@@ -21,6 +21,7 @@ use korri_n2k::protocol::transport::fast_packet::builder::FastPacketBuilder;
 
 fn main() {
     let mut assembler = FastPacketAssembler::new();
+    let mut decoded = Vec::new();
 
     for frame in incoming_frames() {
         let pgn = frame.id.pgn();
@@ -31,18 +32,21 @@ fn main() {
             if let ProcessResult::MessageComplete(msg) =
                 assembler.process_frame(0, frame.id, &frame.data[..frame.len])
             {
-                print_pgn(pgn, src, &msg.payload[..msg.len]);
+                decoded.extend(print_pgn(pgn, src, &msg.payload[..msg.len]));
             }
         } else {
-            print_pgn(pgn, src, &frame.data[..frame.len]);
+            decoded.extend(print_pgn(pgn, src, &frame.data[..frame.len]));
         }
     }
+
+    assert_eq!(decoded, [128267, 129029, 60416]);
 }
 
-fn print_pgn(pgn: u32, src: u8, payload: &[u8]) {
+/// Returns the PGN when a descriptor matched it.
+fn print_pgn(pgn: u32, src: u8, payload: &[u8]) -> Option<u32> {
     let Some(desc) = descriptor_for(pgn, payload) else {
         println!("PGN {pgn} (src {src}): unknown or unmatched variant\n");
-        return;
+        return None;
     };
 
     println!("PGN {} ({}) — {}", desc.id, desc.name, desc.description);
@@ -58,6 +62,7 @@ fn print_pgn(pgn: u32, src: u8, payload: &[u8]) {
     })
     .expect("valid payload");
     println!();
+    Some(pgn)
 }
 
 fn format_reading(

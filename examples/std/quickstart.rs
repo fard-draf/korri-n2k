@@ -79,8 +79,8 @@ fn main() {
     // Example payload: depth 5.2 m, sensor offset 0.5 m (NMEA 2000 format)
     let depth_payload = [
         0x01, // SID
-        0x48, 0x14, 0x00, 0x00, // Depth: 5200 mm (little-endian)
-        0xF4, 0x01, 0x00, 0x00, // Offset: 500 mm
+        0x08, 0x02, 0x00, 0x00, // Depth: 520 x 0.01 m (little-endian)
+        0xF4, 0x01, 0x00, 0x00, // Offset: 500 x 0.001 m
     ];
 
     match Pgn128267::from_payload(&depth_payload) {
@@ -88,6 +88,8 @@ fn main() {
             println!("   SID: {}", depth.sid);
             println!("   Depth: {:.2} m", depth.depth);
             println!("   Transducer offset: {:.2} m\n", depth.offset);
+            assert!((depth.depth - 5.2).abs() < 1e-3);
+            assert!((depth.offset - 0.5).abs() < 1e-3);
         }
         Err(e) => {
             eprintln!("   Deserialization error: {:?}\n", e);
