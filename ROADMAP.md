@@ -60,7 +60,8 @@ certification documents.
       rejecting every signed, string or floating-point tail indiscriminately.
 - [~] Document numeric precision and sentinel-preservation limits, especially
       for scaled 64-bit fields. Test expected wire values and availability,
-      not only symmetric encode/decode round trips.
+      not only symmetric encode/decode round trips. Signed 64-bit numbers and
+      ISO NAMEs now report absence; unsigned 64-bit numbers do not.
 
 ## 3. Define the supported profiles and complete their network services
 

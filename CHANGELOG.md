@@ -73,10 +73,14 @@ instead of rejected.
     resolve a static `PgnDescriptor` at runtime, including multi-variant
     proprietary PGNs with the same discriminators and order as `from_payload`.
   - `Availability` (`Available`, `NotAvailable`, `OutOfRange`, `Reserved`),
-    `FieldDescriptor::availability(raw)` comparing against the exact per-field
+    `FieldDescriptor::availability(raw)` comparing against the per-field
     CANboat sentinels (`UnknownValue`, `OutOfRangeValue`, `ReservedValue`, plus
     `MMSI == 0`), and `infra::codec::engine::string_fix_trimmed` for fixed-width
-    ASCII fields.
+    ASCII fields. CANboat publishes no sentinel at 64 bits: the generator
+    supplies them for the latitude, longitude and altitude of 129029 and for ISO
+    NAMEs. Without it, a receiver without a fix reported an altitude of 9.2e12 m,
+    which the typed field still holds. Unsigned 64-bit numbers (126987, 126988,
+    130833) are always `Available`, for want of a reliable rule.
   - `infra::codec::engine::for_each_field` and `FieldReading`, visiting every
     non-reserved field of a payload (repeating groups and `MinLength` padding
     included) and exposing both the scaled `PgnValue` and the raw wire integer.
@@ -97,9 +101,9 @@ instead of rejected.
   the manufacturer code, so the bytes sent change. They held the default of
   their type: the message encoded without error, and no receiver, this crate
   included, could recognise it. 281 variants of 114 PGNs are concerned; 60416 and
-  130821 are in the default manifest. One limit remains: `SimnetEvent` (130850)
-  as built by `new()` still reads as `SimnetAlarm`, which CANboat tells apart
-  only by a byte reserved in the former.
+  130821 are in the default manifest. One limit remains: a `SimnetEvent` (130850)
+  reads as a `SimnetAlarm`. CANboat tells them apart only by a byte reserved in
+  the former, sent as ones and out of reach of the application.
 - **BREAKING**: `CanIdBuildError` names what it reports, and carries no data.
   `InvalidForBroadcast` becomes `MissingDestination`, `InvalidForFocusedMessage
   { pgn }` `UnexpectedDestination` (its `pgn` held the PF byte), and
@@ -298,12 +302,6 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
-- A 64-bit field without data read as `Available`, CANboat publishing no sentinel
-  at this width: a receiver without a fix gave an altitude of 9.2e12 m (129029).
-  The latitude, longitude and altitude of 129029 and the ISO NAME fields now
-  have theirs. Only `availability` and `for_each_field` change: the typed field
-  still holds the number. Unsigned 64-bit numbers (126987, 126988, 130833) stay
-  `Available` whatever their value, for want of a reliable rule.
 - Build script errors print their message instead of the `Debug` form of an
   internal type.
 - The `quickstart` example decoded 51.92 m where it announced 5.2 m.

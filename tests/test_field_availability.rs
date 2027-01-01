@@ -154,12 +154,18 @@ fn simnet_data_source_without_a_name() {
     assert_eq!(reading(130840, &some, "Source"), Availability::Available);
 }
 
-/// The data format of an alert value decides what all ones mean: nothing is assumed.
+/// No reliable rule for these: the format of an alert value even decides what all ones mean.
 #[cfg(feature = "full-pgns")]
 #[test]
 fn unsigned_64bit_numbers_have_no_sentinel() {
     for (pgn, id) in [(126987, "ThresholdLevel"), (126988, "ValueData")] {
         let value = field(pgn, id);
         assert_eq!(value.availability(u64::MAX), Availability::Available);
+    }
+    // Maretron (137), recording status 0, then both memory fields full of ones.
+    let mut recorder = [0xFF; 19];
+    recorder[..3].copy_from_slice(&[0x89, 0x98, 0x00]);
+    for id in ["MemoryCapacity", "MemoryUsed"] {
+        assert_eq!(reading(130833, &recorder, id), Availability::Available);
     }
 }
