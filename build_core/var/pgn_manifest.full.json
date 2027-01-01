@@ -150,6 +150,10 @@
       "name": "ISO Commanded Address"
     },
     {
+      "id": 65280,
+      "name": "0xFF00-0xFFFF: Manufacturer Proprietary single-frame non-addressed (+6 variants)"
+    },
+    {
       "id": 65281,
       "name": "Yanmar: Engine Data B (+1 variants)"
     },
@@ -1303,11 +1307,6 @@
       "id": 61184,
       "name": "0xEF00: Manufacturer Proprietary single-frame addressed (+4 variants)",
       "reason": "generator refuses: [MESSAGE]:Unvalid bitlength for [PGN]:value, [COMMENT]:build.rs / map_type"
-    },
-    {
-      "id": 65280,
-      "name": "0xFF00-0xFFFF: Manufacturer Proprietary single-frame non-addressed (+6 variants)",
-      "reason": "compiles alone and with every `pgns` entry; the earlier failure (\"1 previous error\") is not reproduced (cause not isolated)"
     },
     {
       "id": 65288,

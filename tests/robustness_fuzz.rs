@@ -316,6 +316,7 @@ fn no_payload_panics_any_supported_pgn() {
     sweep::<Pgn65029>();
     sweep::<Pgn65030>();
     sweep::<Pgn65240>();
+    sweep::<Pgn65280>();
     sweep::<Pgn65281>();
     sweep::<Pgn65282>();
     sweep::<Pgn65283>();

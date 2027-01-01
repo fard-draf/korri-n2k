@@ -17,7 +17,7 @@ ci-test:
     cargo test --verbose --features tokio
     cargo test --verbose --features embassy
     cargo test --verbose --features full-pgns
-    just ci-minimal-manifest
+    just ci-manifests
     cargo run --example quickstart
     cargo run --example lookup_enum_usage
     cargo run --example iso_name_usage
@@ -26,15 +26,22 @@ ci-test:
     cargo run --example address_claim --features tokio
     cargo run --example monitor --features std
 
-# The smallest manifest the build accepts (60928 is mandatory).
+# The smallest manifest the build accepts (60928 is mandatory), without a warning, then one it
+# refuses with a readable message.
 [private]
 [script("bash")]
-ci-minimal-manifest:
+ci-manifests:
     set -euo pipefail
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' EXIT
     printf '{"pgns":[{"id":60928,"name":"ISO Address Claim"}]}' > "$dir/minimal.json"
-    KORRI_N2K_MANIFEST_PATH="$dir/minimal.json" cargo check --lib
+    KORRI_N2K_MANIFEST_PATH="$dir/minimal.json" RUSTFLAGS="-D warnings" cargo check --lib
+    printf '{"pgns":[{"id":128267,"name":"Water Depth"}]}' > "$dir/refused.json"
+    if KORRI_N2K_MANIFEST_PATH="$dir/refused.json" cargo check --lib 2> "$dir/stderr"; then
+        echo "a manifest without 60928 was accepted" >&2
+        exit 1
+    fi
+    grep "The manifest must list PGN 60928" "$dir/stderr"
 
 # Jobs `check-embedded-cortex-m4` and `check-embedded-esp32c3`.
 ci-embedded: ci-cortex-m4 ci-esp32c3
@@ -56,15 +63,16 @@ ci-hil-crates:
     cd hil/host && cargo clippy --locked --all-targets -- -D warnings
     cd hil/host && cargo test --locked
 
-# Job `check-embedded-esp32c3`.
+# Job `check-embedded-esp32c3`. `build` also runs code generation; nothing is linked.
 ci-esp32c3:
-    cargo check --lib --target riscv32imc-unknown-none-elf --verbose
-    cargo check --lib --target riscv32imc-unknown-none-elf --features embassy --verbose
+    cargo build --lib --target riscv32imc-unknown-none-elf --verbose
+    cargo build --lib --target riscv32imc-unknown-none-elf --features embassy --verbose
 
 # Job `lint`.
 ci-lint:
     cargo fmt --all -- --check
     cargo clippy --all-targets -- -D warnings
+    cargo clippy --features full-pgns --all-targets -- -D warnings
     cargo clippy --no-default-features --features tokio --all-targets -- -D warnings
     cargo clippy --no-default-features --features embassy --all-targets -- -D warnings
 
