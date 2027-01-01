@@ -70,11 +70,7 @@ pub(crate) enum BuildError {
     #[error("[MESSAGE]:The manifest must list PGN {pgn} (the library imports it unconditionally)")]
     RequiredPgnMissing { pgn: u32 },
 
-    /// Manifest ids for which no code was generated (unknown to CANboat, or refused by the generator).
-    #[error("[MESSAGE]:No code generated for the manifest PGNs {pgns:?}: unknown to CANboat or unsupported by the generator (see the `cargo:warning` lines)")]
+    /// Manifest ids not generated, or only for some variants (unknown to CANboat, or refused by the generator).
+    #[error("[MESSAGE]:Manifest PGNs {pgns:?} cannot be generated: unknown to CANboat, or at least one variant unsupported (see the `cargo:warning` lines)")]
     PgnsNotGenerated { pgns: Vec<u32> },
-
-    /// Download failure for canboat.json from the upstream CANboat repository.
-    #[error("[MESSAGE]:Failed to download canboat.json from [URL]:{url} [ERROR]:{message}")]
-    DownloadError { url: String, message: String },
 }

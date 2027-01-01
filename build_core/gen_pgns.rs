@@ -33,7 +33,7 @@ pub(crate) fn run_pgns_gen(
     writeln!(&mut buffer_pgn_code, "use super::lookups::*;")?;
     writeln!(
         buffer_pgn_code,
-        "use crate::core::{{PgnDescriptor, PgnValue, PgnBytes, RepeatingFieldSet}};\n\n"
+        "#[allow(unused_imports)] // a small manifest may need only some of them\nuse crate::core::{{PgnDescriptor, PgnValue, PgnBytes, RepeatingFieldSet}};\n\n"
     )?;
 
     // Fast Packet flags, collected before codegen: a PGN whose struct fails to
@@ -41,6 +41,7 @@ pub(crate) fn run_pgns_gen(
     let mut all_flags: Vec<(u32, bool)> = Vec::new();
     let mut manifest_flags: Vec<(u32, bool)> = Vec::new();
     let mut generated_pgns: Vec<(u32, bool)> = Vec::new();
+    let mut missing: Vec<u32> = Vec::new();
 
     if let Some(pgn_array) = canboat_value["PGNs"].as_array() {
         let mut poly_pgns_id_vec = Vec::new();
@@ -69,7 +70,9 @@ pub(crate) fn run_pgns_gen(
                         &mut poly_pgns_id_vec,
                     ) {
                         Ok(pgn_code) => {
-                            if !pgn_code.is_empty() {
+                            if pgn_code.is_empty() {
+                                missing.push(pgn_def.pgn_id);
+                            } else {
                                 buffer_pgn_code.push_str(&pgn_code);
                                 let is_poly = poly_pgns_map.contains_key(&pgn_def.pgn_id);
                                 if !generated_pgns.iter().any(|&(id, _)| id == pgn_def.pgn_id) {
@@ -82,6 +85,7 @@ pub(crate) fn run_pgns_gen(
                                 "cargo:warning=[PGN {}] Failed to generate code: {}",
                                 pgn_def.pgn_id, e
                             );
+                            missing.push(pgn_def.pgn_id);
                             continue;
                         }
                     }
@@ -99,16 +103,13 @@ pub(crate) fn run_pgns_gen(
     }
 
     // A PGN that fails to generate only logs a `cargo:warning`: without this the
-    // build succeeds with fewer PGNs than the manifest asked for.
-    let mut missing: Vec<u32> = pgns_to_generate
-        .iter()
-        .copied()
-        .filter(|id| {
-            !generated_pgns
-                .iter()
-                .any(|&(generated, _)| generated == *id)
-        })
-        .collect();
+    // build succeeds with fewer PGNs than the manifest asked for. One refused
+    // variant is enough: the enum of a polymorphic PGN names them all.
+    missing.extend(pgns_to_generate.iter().copied().filter(|id| {
+        !generated_pgns
+            .iter()
+            .any(|&(generated, _)| generated == *id)
+    }));
     missing.sort_unstable();
     missing.dedup();
     if !missing.is_empty() {
