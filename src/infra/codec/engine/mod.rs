@@ -11,6 +11,7 @@ use crate::error::{CodecError, DeserializationError, SerializationError};
 
 /// One field reading emitted by [`for_each_field`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct FieldReading {
     /// Scaled value, identical to what `FieldAccess::field` returns.
     pub value: PgnValue,

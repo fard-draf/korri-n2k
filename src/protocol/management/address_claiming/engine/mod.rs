@@ -80,6 +80,7 @@ use crate::{
 ///   `Claimed` handed back with a defence frame still owes that frame to the
 ///   bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClaimOutput {
     /// The frame to emit, if any.
     pub tx: Option<CanFrame>,
@@ -93,6 +94,7 @@ pub struct ClaimOutput {
 
 /// An address-management notification. It is not a new claim status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ClaimEvent {
     /// An external Address Claim carries this Controller Application's NAME.
     /// While held, each such claim is reported, even if a defence is rate

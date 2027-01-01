@@ -95,6 +95,10 @@ instead of rejected.
   `InvalidForBroadcast` becomes `MissingDestination`, `InvalidForFocusedMessage
   { pgn }` `UnexpectedDestination` (its `pgn` held the PF byte), and
   `PsFocusMessageMustBeNull` `NonZeroPduSpecific`.
+- **BREAKING**: the error enums, `ClaimEvent`, `ClaimOutput` and `FieldReading`
+  are `#[non_exhaustive]`, so that adding to them is no longer a breaking
+  change. A `match` on them needs a `_` arm. `ClaimStatus`, `ProcessResult` and
+  `RequestAction` stay exhaustive: an application has to handle every case.
 - **BREAKING**: `AddressManager` only exists with `embassy` or `tokio`. Without
   a runtime nothing could drive it: use `AddressClaimEngine`.
 - **BREAKING**: the type of a repeating group is named after its PGN struct:
@@ -451,7 +455,11 @@ instead of rejected.
 ### Removed
 - **BREAKING**: `CanIdBuilder::destination` and `priority`, duplicates of
   `to_destination` and `with_priority`.
-- **BREAKING**: `CanIdBuildError::InvalidDestination`, which nothing returned.
+- **BREAKING**: error variants nothing ever returned:
+  `CanIdBuildError::InvalidDestination`, `SerializationError::BufferTooSmall`
+  and `RepeatitiveError`, `DeserializationError::NotImplemented`,
+  `MissingIndirectLookupRef` and `DependencyFieldNotFound`, and
+  `ClaimFault::Extraction`.
 - **BREAKING**: `AddressManager::send_pgn`, `send_payload` and
   `claimed_address`, and `SendPgnError::NotClaimed`. They could never succeed:
   only the runner completes a claim, and it owns the manager. Use
