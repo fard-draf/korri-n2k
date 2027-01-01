@@ -180,9 +180,9 @@ impl FieldDescriptor {
 ///
 /// **Example:** PGN 129540 (GNSS Sats in View)
 /// ```text
-/// Field 4 (prn) = counter → number of satellites
-/// Fields 5-11 (elevation, azimuth, snr…) = repeating group
-/// → If prn = 5, fields 5-11 repeat five times
+/// Field 4 (satsInView) = counter → number of satellites
+/// Fields 5-11 (prn, elevation, azimuth, snr…) = repeating group
+/// → If satsInView = 5, fields 5-11 repeat five times
 /// ```
 #[derive(Debug)]
 pub struct RepeatingFieldSet {
@@ -191,7 +191,7 @@ pub struct RepeatingFieldSet {
     /// Used by the `FieldAccess` trait when retrieving the array with
     /// `repetitive_field()` and `repetitive_field_mut()`.
     ///
-    /// **Example:** `"reference_station_types"`, `"satellites"`
+    /// **Example:** `"reference_station_types"`, `"prns"`
     pub array_id: &'static str,
 
     /// Index of the field that stores the repetition counter.

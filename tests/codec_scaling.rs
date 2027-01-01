@@ -3,10 +3,8 @@
 //! the CANboat layout, never from the encoder.
 use korri_n2k::error::SerializationError;
 use korri_n2k::infra::codec::engine::for_each_field;
-use korri_n2k::infra::codec::traits::PgnData;
-use korri_n2k::protocol::messages::*;
-#[cfg(feature = "full-pgns")]
-use korri_n2k::{core::PgnValue, infra::codec::traits::FieldAccess};
+use korri_n2k::infra::codec::traits::{FieldAccess, PgnData};
+use korri_n2k::{core::PgnValue, protocol::messages::*};
 
 fn encode<T: PgnData>(pgn: &T) -> Result<Vec<u8>, SerializationError> {
     let mut buffer = [0u8; 256];
@@ -195,6 +193,23 @@ fn a_received_group_with_text_cut_short_is_refused() {
     assert!(Pgn129285::from_payload(&payload).is_ok());
     payload[2] = 3;
     assert!(Pgn129285::from_payload(&payload).is_err());
+}
+
+/// A second public counter, ignored by the encoder, once let a caller fill the wrong one
+/// and send an empty message.
+#[test]
+fn a_repeating_group_has_a_single_counter() {
+    let mut pgn = Pgn127503::new();
+    assert!(!format!("{pgn:?}").contains("number_of_lines"));
+
+    // The CANboat field still reads and writes the one that is left.
+    pgn.field_mut("NumberOfLines", PgnValue::U8(1)).unwrap();
+    assert_eq!(pgn.lines_count, 1);
+    assert_eq!(pgn.field("NumberOfLines"), Some(PgnValue::U8(1)));
+
+    let mut buffer = [0u8; 223];
+    let len = pgn.to_payload(&mut buffer).unwrap();
+    assert_eq!((len, buffer[1]), (20, 1));
 }
 
 // ---------------------------------------------------------------------------

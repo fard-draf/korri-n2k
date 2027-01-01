@@ -22,7 +22,6 @@ fn ac_input_and_output_lines_are_two_types() {
     };
     let mut output = Pgn127504::new();
     output.instance = 3;
-    output.number_of_lines = 1;
     output.lines_count = 1;
     output.lines[0] = line;
 

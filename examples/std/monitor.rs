@@ -112,7 +112,6 @@ fn incoming_frames() -> Vec<CanFrame> {
     fix.time = 43200.0;
     fix.latitude = 47.7223;
     fix.longitude = -4.0022;
-    fix.reference_stations = 0xFF; // N/A -> 0 station repetitions
 
     let mut payload = [0xFFu8; 64];
     let len = fix.to_payload(&mut payload).expect("serialize 129029");

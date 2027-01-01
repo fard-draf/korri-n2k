@@ -4,9 +4,9 @@
 //! a variable number of times in certain PGNs.
 //!
 //! **Example**: PGN 129540 (GNSS Sats in View)
-//! - Field 4 (`prn`) is the counter → number of satellites
-//! - Fields 5–11 form the repeating group (elevation, azimuth, SNR…)
-//! - If `prn = 5`, fields 5–11 are read/written five times
+//! - Field 4 (`satsInView`) is the counter → number of satellites
+//! - Fields 5–11 form the repeating group (PRN, elevation, azimuth, SNR…)
+//! - If `satsInView = 5`, fields 5–11 are read/written five times
 //!
 //! **Excerpt from canboat.json**:
 //! ```json
@@ -113,6 +113,13 @@ impl RepeatingFieldSetInfo {
             max_repetitions,
         })
     }
+
+    /// Whether field `index` has no field of its own in the parent struct: the array holds
+    /// the group, and its `_count` the counter.
+    pub fn replaces(&self, index: usize) -> bool {
+        (self.start_field_index..self.start_field_index + self.size).contains(&index)
+            || self.count_field_index == Some(index)
+    }
 }
 
 /// Convert the group name into a plural snake_case array field name.
@@ -179,18 +186,13 @@ fn calculate_max_repetitions(pgn: &PgnInstructions, start_index: usize, size: us
 ///
 /// **Example output**:
 /// ```rust
-/// /// GPS satellite information
-/// ///
-/// /// Represents a single element of the repeating data array in the parent PGN.
-/// /// The number of instances is controlled by the 'prn' counter (index 4).
+/// /// Repeating-field structure for PGN 129540 - Pgn129540PrnInfo
 /// #[derive(Debug, Clone, Copy, PartialEq)]
-/// pub struct Pgn129540SatelliteInfo {
-///     /// Elevation angle of satellite (degrees)
-///     pub elevation: i16,
-///     /// Azimuth angle of satellite (degrees)
-///     pub azimuth: u16,
-///     /// Signal-to-Noise Ratio (dB)
-///     pub snr: u16,
+/// pub struct Pgn129540PrnInfo {
+///     /// PRN
+///     pub prn: u8,
+///     /// Elevation
+///     pub elevation: f32,
 ///     // ... additional fields ...
 /// }
 /// ```
@@ -270,21 +272,17 @@ pub(crate) fn generate_repetitive_struct(
 ///
 /// **Example output**:
 /// ```rust
-/// /// Array of visible satellites
-/// ///
-/// /// Maximum size: 16 satellites
-/// /// Number of valid entries: see the 'satellites_count' field
-/// pub satellites: [Pgn129540SatelliteInfo; 16],
+/// /// Repeating data array (prns)
+/// pub prns: [Pgn129540PrnInfo; 18],
 ///
-/// /// Number of valid satellites in the array
+/// /// Number of valid elements in the 'prns' array
 /// ///
-/// /// This value references the 'prn' counter and indicates how many entries
-/// /// in the 'satellites' array are populated.
-/// ///
-/// /// **Invariant**: must always be ≤ 16
-/// pub satellites_count: usize,
+/// /// Sent as the `satsInView` field, it is the only counter of the group
+/// /// and indicates how many array entries are populated.
+/// pub prns_count: usize,
 /// ```
 pub(crate) fn generate_repetitive_fields(
+    pgn: &PgnInstructions,
     info: &RepeatingFieldSetInfo,
 ) -> Result<String, BuildError> {
     let mut buffer = String::new();
@@ -321,12 +319,15 @@ pub(crate) fn generate_repetitive_fields(
     )?;
     writeln!(buffer, "\t///")?;
 
-    if let Some(counter_idx) = info.count_field_index {
+    if let Some(counter) = info.count_field_index.and_then(|i| pgn.fields.get(i)) {
         writeln!(
             buffer,
-            "\t/// This value corresponds to the counter field at index {}",
-            counter_idx
+            "\t/// Sent as the `{}` field, it is the only counter of the group",
+            counter.id
         )?;
+        if let Some(description) = &counter.description {
+            writeln!(buffer, "\t/// ({})", description)?;
+        }
     }
 
     writeln!(
@@ -372,19 +373,6 @@ pub(crate) fn generate_repetitive_field_access(
     lookup_indir_map: &HashMap<String, LookupIndirEnum>,
 ) -> Result<String, BuildError> {
     let mut buffer = String::new();
-    let counter_field_props = if let Some(counter_idx) = info.count_field_index {
-        if let Some(field) = pgn.fields.get(counter_idx) {
-            Some((
-                to_snake_case(&field.id, "field"),
-                map_type(field, lookup_enum_map, lookup_indir_map)?,
-            ))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let end_index = (info.start_field_index + info.size).min(pgn.fields.len());
 
     // ==================== repetitive_field (read access) ====================
@@ -598,13 +586,6 @@ pub(crate) fn generate_repetitive_field_access(
     writeln!(buffer, "\t\t\t\t\treturn None;")?;
     writeln!(buffer, "\t\t\t\t}}")?;
     writeln!(buffer, "\t\t\t\tself.{} = count;", info.count_field_name)?;
-    if let Some((ref counter_field_name, ref counter_field_type)) = counter_field_props {
-        writeln!(
-            buffer,
-            "\t\t\t\tself.{} = count as {};",
-            counter_field_name, counter_field_type
-        )?;
-    }
     writeln!(buffer, "\t\t\t\tSome(())")?;
     writeln!(buffer, "\t\t\t}}")?;
     writeln!(buffer, "\t\t\t_ => None,")?;
