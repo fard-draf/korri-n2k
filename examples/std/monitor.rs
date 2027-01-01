@@ -55,10 +55,11 @@ fn print_pgn(pgn: u32, src: u8, payload: &[u8]) -> Option<u32> {
             Some((group, idx)) => format!("  {group}[{idx}].{}", field.name),
             None => format!("  {}", field.name),
         };
-        println!(
-            "{prefix} = {}",
-            format_reading(field.enum_direct_name, field.physical_unit, &reading)
-        );
+        let value = format_reading(field.enum_direct_name, field.physical_unit, &reading);
+        println!("{prefix} = {value}");
+        if (pgn, field.id) == (128267, "depth") {
+            assert_eq!(value, "5.2000 m");
+        }
     })
     .expect("valid payload");
     println!();

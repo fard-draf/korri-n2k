@@ -83,18 +83,12 @@ fn main() {
         0xF4, 0x01, 0x00, 0x00, // Offset: 500 x 0.001 m
     ];
 
-    match Pgn128267::from_payload(&depth_payload) {
-        Ok(depth) => {
-            println!("   SID: {}", depth.sid);
-            println!("   Depth: {:.2} m", depth.depth);
-            println!("   Transducer offset: {:.2} m\n", depth.offset);
-            assert!((depth.depth - 5.2).abs() < 1e-3);
-            assert!((depth.offset - 0.5).abs() < 1e-3);
-        }
-        Err(e) => {
-            eprintln!("   Deserialization error: {:?}\n", e);
-        }
-    }
+    let depth = Pgn128267::from_payload(&depth_payload).expect("valid Water Depth");
+    println!("   SID: {}", depth.sid);
+    println!("   Depth: {:.2} m", depth.depth);
+    println!("   Transducer offset: {:.2} m\n", depth.offset);
+    assert!((depth.depth - 5.2).abs() < 1e-3);
+    assert!((depth.offset - 0.5).abs() < 1e-3);
 
     // ======================================================================
     // 4. Convert between ISO Name and PGN 60928
