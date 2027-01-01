@@ -41,7 +41,7 @@ ci-manifests:
         echo "a manifest without 60928 was accepted" >&2
         exit 1
     fi
-    grep "The manifest must list PGN 60928" "$dir/stderr"
+    grep "The manifest must list PGN 60928" "$dir/stderr" || { cat "$dir/stderr" >&2; exit 1; }
 
 # Jobs `check-embedded-cortex-m4` and `check-embedded-esp32c3`.
 ci-embedded: ci-cortex-m4 ci-esp32c3
