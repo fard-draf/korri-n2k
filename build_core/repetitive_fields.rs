@@ -184,7 +184,7 @@ fn calculate_max_repetitions(pgn: &PgnInstructions, start_index: usize, size: us
 /// /// Represents a single element of the repeating data array in the parent PGN.
 /// /// The number of instances is controlled by the 'prn' counter (index 4).
 /// #[derive(Debug, Clone, Copy, PartialEq)]
-/// pub struct SatelliteInfo {
+/// pub struct Pgn129540SatelliteInfo {
 ///     /// Elevation angle of satellite (degrees)
 ///     pub elevation: i16,
 ///     /// Azimuth angle of satellite (degrees)
@@ -274,7 +274,7 @@ pub(crate) fn generate_repetitive_struct(
 /// ///
 /// /// Maximum size: 16 satellites
 /// /// Number of valid entries: see the 'satellites_count' field
-/// pub satellites: [SatelliteInfo; 16],
+/// pub satellites: [Pgn129540SatelliteInfo; 16],
 ///
 /// /// Number of valid satellites in the array
 /// ///

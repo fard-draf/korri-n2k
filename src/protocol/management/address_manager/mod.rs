@@ -48,8 +48,8 @@ use crate::{
 /// `AddressService` to send and to read the claimed address. Without a runtime, use
 /// [`AddressClaimEngine`].
 ///
-/// ISO Commanded Address reception is available as an opt-in via `with_commanded_address_rx`; general ISO Transport Protocol is
-/// not supported.
+/// ISO Commanded Address reception is available as an opt-in via
+/// `with_commanded_address_rx`; general ISO Transport Protocol is not supported.
 pub struct AddressManager<'a, C: CanBus, T: KorriTimer, const N: usize = 1> {
     can_bus: C,
     timer: T,

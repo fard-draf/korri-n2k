@@ -97,7 +97,8 @@ instead of rejected.
   `PsFocusMessageMustBeNull` `NonZeroPduSpecific`.
 - **BREAKING**: the error enums, `ClaimEvent`, `ClaimOutput` and `FieldReading`
   are `#[non_exhaustive]`, so that adding to them is no longer a breaking
-  change. A `match` on them needs a `_` arm. `ClaimStatus`, `ProcessResult` and
+  change. A `match` on the enums needs a `_` arm. The two structs can no longer
+  be built outside the crate, and destructuring them needs `..`. `ClaimStatus`, `ProcessResult` and
   `RequestAction` stay exhaustive: an application has to handle every case.
 - **BREAKING**: `AddressManager` only exists with `embassy` or `tokio`. Without
   a runtime nothing could drive it: use `AddressClaimEngine`.

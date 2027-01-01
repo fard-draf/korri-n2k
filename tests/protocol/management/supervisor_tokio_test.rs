@@ -13,7 +13,7 @@ use korri_n2k::protocol::management::address_supervisor::{
     AddressService, AddressSupervisorRunError, SupervisorCommand,
 };
 use korri_n2k::protocol::management::iso_name::IsoName;
-use korri_n2k::protocol::messages::Pgn129025;
+use korri_n2k::protocol::messages::{Pgn129025, Pgn59904};
 use korri_n2k::protocol::transport::fast_packet::MAX_FAST_PACKET_PAYLOAD;
 use korri_n2k::protocol::transport::{can_frame::CanFrame, can_id::CanId, traits::can_bus::CanBus};
 use tokio::time::{sleep, Duration};
@@ -223,6 +223,36 @@ async fn a_full_frame_channel_does_not_stall_the_claim() {
             let next = host_bus.recv().await.expect("the next candidate must be emitted");
             assert_eq!(next.id.pgn(), 60928);
             assert_eq!(next.id.source_address(), PREFERRED + 1);
+        } => {}
+    }
+}
+
+/// Queueing succeeds, then the runner drops the command: an addressed PGN takes a
+/// destination, 255 included.
+#[tokio::test]
+async fn an_addressed_pgn_without_a_destination_is_not_sent() {
+    let (dut_bus, mut host_bus) = MockCanBus::create_pair();
+    let parts = service(dut_bus, 4, 0).into_parts();
+    let handle = parts.handle.expect("command channel requested");
+    let runner = parts.runner.drive();
+    tokio::pin!(runner);
+
+    tokio::select! {
+        result = &mut runner => panic!("a bad command must not stop the runner: {:?}", result),
+        _ = async {
+            host_bus.recv().await.expect("initial claim expected");
+            sleep(Duration::from_millis(CLAIM_SETTLED_MS)).await;
+
+            let mut request = Pgn59904::new();
+            request.pgn = 126996;
+            handle.send_pgn(&request, 59904, 6, None).await.unwrap();
+            handle.send_pgn(&request, 59904, 6, Some(255)).await.unwrap();
+
+            let sent = host_bus.recv().await.expect("the second request is sent");
+            assert_eq!(sent.id.pgn(), 59904);
+            assert_eq!(sent.id.destination(), Some(255));
+            sleep(Duration::from_millis(50)).await;
+            assert!(host_bus.try_recv().is_none(), "only one request is sent");
         } => {}
     }
 }

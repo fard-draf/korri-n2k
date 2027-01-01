@@ -337,7 +337,9 @@ impl<'a, const CMD_CAP: usize> AddressHandle<'a, CMD_CAP> {
     /// Queue a PGN for the runner to emit.
     ///
     /// **This confirms queueing, not emission.** The runner may still refuse the
-    /// command: no address acquired, or a conflict between now and execution.
+    /// command: no address acquired, a conflict between now and execution, or a
+    /// `destination` that does not fit `pgn`. It is `None` for a broadcast PGN
+    /// (PF ≥ 240) and `Some` for an addressed one, with 255 to reach everyone.
     /// A refusal is dropped, not returned here. Check
     /// [`AddressHandle::claimed_address`] before queueing if that matters.
     pub async fn send_pgn<P: PgnData>(
