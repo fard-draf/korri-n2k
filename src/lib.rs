@@ -13,7 +13,7 @@
 //! | `tokio` | Linux | yes | channel buffers only |
 //! | `std` | host, no runtime (implied by `tokio`) | yes | none |
 //!
-//! `full-pgns` compiles every supported PGN; `defmt` and `build-download` are optional.
+//! `full-pgns` compiles every supported PGN; `defmt` enables logging.
 //!
 //! # Choosing PGNs
 //!
@@ -29,6 +29,7 @@
 //! - Claim, send, receive: `protocol::management::address_supervisor`
 //! - Claim without a runtime: [`protocol::management::address_claiming::engine`]
 //! - Fast Packet: [`protocol::transport::fast_packet`]
+//! - Discovering devices: [`protocol::management::network_discovering`]
 //! - Writing a driver: [`protocol::transport::traits::can_bus::CanBus`]
 //! - Decoding: `cargo run --example quickstart`, `lookup_enum_usage`, `iso_name_usage`
 //!
@@ -43,7 +44,8 @@
 //! - On targets without atomic read-modify-write (riscv32imc, thumbv6m), building a
 //!   message to send needs a `critical-section` implementation in the final binary,
 //!   usually from its HAL. Decoding does not.
-//! - A maximum Fast Packet send blocks the runner for at least 62 ms.
+//! - A maximum Fast Packet send takes at least 62 ms. The runner still receives
+//!   between fragments; a driver `send` in progress can delay it.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![allow(async_fn_in_trait)]
 #![forbid(unsafe_code)]

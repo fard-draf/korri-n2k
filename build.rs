@@ -24,7 +24,15 @@ use std::str::FromStr;
 // This script bridges both sides.
 
 //==================================================================================MAIN
-fn main() -> Result<(), BuildError> {
+fn main() {
+    // Returning the error from `main` would print its `Debug` form, not its message.
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), BuildError> {
     // Tell Cargo to rerun this script whenever one of these files changes.
     println!("cargo:rerun-if-changed=build.rs");
     // The generator itself, not just its inputs: editing build_core/ otherwise left
@@ -96,16 +104,12 @@ fn main() -> Result<(), BuildError> {
         return Err(BuildError::RequiredPgnMissing { pgn: REQUIRED_PGN });
     }
 
-    // 2. Load the PGN database (download if missing).
+    // 2. Load the PGN database.
     let canboat_doc_path =
         PathBuf::from_str(CANBOAT_DOC_PATH).map_err(|_| BuildError::ReadPath {
             path: CANBOAT_DOC_PATH,
         })?;
 
-    if !canboat_doc_path.exists() {
-        println!("cargo:warning=canboat.json not found, downloading from CANboat…");
-        download_canboat(&canboat_doc_path)?;
-    }
     let canboat_doc_string =
         std::fs::read_to_string(&canboat_doc_path).map_err(|e| BuildError::ReadFile {
             path: canboat_doc_path,
@@ -133,96 +137,6 @@ fn main() -> Result<(), BuildError> {
         path: lookup_file_path,
         source: (e),
     })?;
-
-    Ok(())
-}
-
-/// Download canboat.json from the CANboat repository when missing.
-fn download_canboat(dest_path: &PathBuf) -> Result<(), BuildError> {
-    // Pinned to the tag the generator is validated against: `master` drifts.
-    const CANBOAT_URL: &str =
-        "https://raw.githubusercontent.com/canboat/canboat/v9.1.0/docs/canboat.json";
-
-    println!(
-        "cargo:warning=Downloading canboat.json from {}",
-        CANBOAT_URL
-    );
-
-    // Create the parent directory if required
-    if let Some(parent) = dest_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| BuildError::WriteFile {
-            path: parent.to_path_buf(),
-            source: e,
-        })?;
-    }
-
-    // Download with ureq (or fall back to curl/wget)
-    #[cfg(feature = "build-download")]
-    {
-        let response = ureq::get(CANBOAT_URL)
-            .call()
-            .map_err(|e| BuildError::DownloadError {
-                url: CANBOAT_URL.to_string(),
-                message: e.to_string(),
-            })?;
-
-        let mut file = fs::File::create(dest_path).map_err(|e| BuildError::WriteFile {
-            path: dest_path.clone(),
-            source: e,
-        })?;
-
-        std::io::copy(&mut response.into_reader(), &mut file).map_err(|e| {
-            BuildError::WriteFile {
-                path: dest_path.clone(),
-                source: e,
-            }
-        })?;
-    }
-
-    #[cfg(not(feature = "build-download"))]
-    {
-        // Fall back to curl or wget through a shell command
-        let status = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!(
-                "curl -fsSL {} -o {} || wget -q {} -O {}",
-                CANBOAT_URL,
-                dest_path.display(),
-                CANBOAT_URL,
-                dest_path.display()
-            ))
-            .status()
-            .map_err(|e| BuildError::DownloadError {
-                url: CANBOAT_URL.to_string(),
-                message: format!("Shell command failed: {}", e),
-            })?;
-
-        if !status.success() {
-            return Err(BuildError::DownloadError {
-                url: CANBOAT_URL.to_string(),
-                message: "curl and wget both failed. Install one of these tools or enable the 'build-download' feature.".to_string(),
-            });
-        }
-    }
-
-    // Ensure the downloaded file is valid JSON
-    let content = fs::read_to_string(dest_path).map_err(|e| BuildError::ReadFile {
-        path: dest_path.clone(),
-        source: e,
-    })?;
-
-    if !content.contains(r#""SchemaVersion""#) {
-        fs::remove_file(dest_path).ok();
-        return Err(BuildError::DownloadError {
-            url: CANBOAT_URL.to_string(),
-            message: "The downloaded file is not a valid canboat.json".to_string(),
-        });
-    }
-
-    println!(
-        "cargo:warning=✓ canboat.json downloaded successfully ({} bytes)",
-        content.len()
-    );
 
     Ok(())
 }

@@ -484,6 +484,7 @@ fn decode_encode_decode_is_a_fixed_point_for_every_supported_pgn() {
     idempotent::<Pgn65029>("Pgn65029", &mut failures);
     idempotent::<Pgn65030>("Pgn65030", &mut failures);
     idempotent::<Pgn65240>("Pgn65240", &mut failures);
+    idempotent::<Pgn65280>("Pgn65280", &mut failures);
     idempotent::<Pgn65281>("Pgn65281", &mut failures);
     idempotent::<Pgn65282>("Pgn65282", &mut failures);
     idempotent::<Pgn65283>("Pgn65283", &mut failures);

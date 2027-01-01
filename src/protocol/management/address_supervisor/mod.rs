@@ -22,7 +22,7 @@
 //! let handle = parts.handle.expect("a command channel was provided");
 //! spawner.spawn(n2k_runner_task(parts.runner))?;
 //!
-//! // The claim takes at least 250 ms, and the runner drops commands queued before it.
+//! // The claim takes at least 250 ms, and the runner drops a command it reaches before that.
 //! while handle.claimed_address().is_none() {
 //!     Timer::after_millis(10).await;
 //! }

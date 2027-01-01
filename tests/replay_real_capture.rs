@@ -126,6 +126,9 @@ fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
         65240 => Pgn65240::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
+        65280 => Pgn65280::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
         65281 => Pgn65281::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
@@ -991,11 +994,9 @@ fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
 
 #[test]
 fn replay_real_backbone_capture() {
-    let path = std::env::var("KORRI_N2K_CAPTURE").unwrap_or_else(|_| CAPTURE.to_string());
-    let Ok(bytes) = std::fs::read(&path) else {
-        eprintln!("no capture at {path}, skipping");
-        return;
-    };
+    let custom = std::env::var("KORRI_N2K_CAPTURE").ok();
+    let path = custom.as_deref().unwrap_or(CAPTURE);
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
 
     let start = bytes
         .windows(MAGIC.len())
@@ -1079,7 +1080,15 @@ fn replay_real_backbone_capture() {
         println!("  {pgn:>6}  {n:>7}");
     }
 
-    // Most of what a real bus carries must decode; the sample holds 489 messages.
+    if custom.is_none() {
+        assert_eq!(
+            (frames, completed, total_ok, ok.get(&59392)),
+            (1821, 206, 523, Some(&10)),
+            "the committed sample no longer replays the same"
+        );
+    }
+
+    // Most of what a real bus carries must decode.
     assert!(
         total_ok > frames / 5,
         "only {total_ok} decoded out of {frames} frames"

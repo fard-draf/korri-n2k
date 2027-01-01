@@ -16,7 +16,9 @@ instead of rejected.
   be it named, or reached by a global or a broadcast frame.
 - Nine PGNs in `full-pgns`, previously left out because the type of their
   repeating group had the name of another PGN's: 127504, 129816, 130067,
-  130068, 130069, 130071, 130072, 130074 and 130581. That makes 324.
+  130068, 130069, 130071, 130072, 130074 and 130581.
+- PGN 65280, manufacturer proprietary single frame, in `full-pgns`: it was left
+  out for a failure that no longer occurs. `full-pgns` now has 325 PGNs.
 - `AddressRequester::poll_with_diagnostic` reports `NameSeenAtTwoAddresses`
   when a NAME still in the discovery catalogue is observed at another address.
   This is not proof of two devices. The existing `poll` keeps its signature
@@ -273,22 +275,25 @@ instead of rejected.
   Airmar 130944 becomes a repeating group of test results. Furuno 130842 names
   its roll, pitch and yaw rates. The reactive power of 65006 and 65009 becomes
   signed. Garmin 126720 variants type their message identifiers as lookups.
-- The `build-download` feature fetches `canboat.json` from the `v9.1.0` tag
-  instead of `master`, so a build no longer depends on the day it runs.
 - `NOTICE` names the bundled database: schema 2.8.0, CANboat v9.1.0.
 - **BREAKING (build)**: a manifest that cannot be honoured now fails the build
   instead of compiling with fewer PGNs. A manifest without 60928 stopped on an
   `unresolved import` of `Pgn60928` that never mentioned the manifest, and the
   `README` example was one of them. A manifest id that is unknown to CANboat or
-  refused by the generator (e.g. 129792) was only a `cargo:warning`. Polymorphic
-  PGNs with some variants refused (126208, 130820) still stop in rustc, not in
-  the build script. A non-UTF-8 `KORRI_N2K_MANIFEST_PATH` is no longer ignored.
+  refused by the generator (e.g. 129792) was only a `cargo:warning`. A
+  polymorphic PGN with only some variants refused (126208, 130820) stopped in
+  rustc on a missing type. Both are now named by the build script. Six PGNs the
+  generator accepts still fail in rustc: 65288, 65289, 129808, 130573, 130584
+  and 130818. A non-UTF-8 `KORRI_N2K_MANIFEST_PATH` is no longer ignored.
 - **BREAKING (build)**: a `KORRI_N2K_MANIFEST_PATH` that points to a missing
   file now fails the build, naming the path, instead of falling back to the
   default manifest with a warning. The variable set but empty fails too: unset
   it to get the default manifest.
 
 ### Fixed
+- Build script errors print their message instead of the `Debug` form of an
+  internal type.
+- The `quickstart` example decoded 51.92 m where it announced 5.2 m.
 - On targets without atomic read-modify-write, such as the ESP32-C3,
   `FastPacketBuilder::new()` updated its sequence counter in an unsynchronised
   `static mut`. A message built in an interrupt could take the identifier of the
@@ -454,6 +459,9 @@ instead of rejected.
   starts in the descriptor, by decoding, encoding and `for_each_field`.
 
 ### Removed
+- **BREAKING (build)**: the `build-download` feature, and the download of
+  `canboat.json` by the build script. The database ships with the crate; if it
+  is missing, the build fails and names the path.
 - **BREAKING**: the field holding the raw counter of a repeating group, such as
   `number_of_lines` of 127503, `reference_stations` of 129029 and
   `sats_in_view` of 129540. Encoding ignored it: setting it alone sent a

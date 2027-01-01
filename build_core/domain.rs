@@ -371,8 +371,8 @@ pub(crate) struct Fields {
     #[serde(rename = "PhysicalQuantity")]
     pub physical_qty: Option<String>,
     /// 14. Optional description.
-    /// Some upstream CANboat entries store this as a bare number (e.g. PGN 126720),
-    /// so accept anything JSON-scalar and stringify it.
+    ///     Some upstream CANboat entries store this as a bare number (e.g. PGN 126720),
+    ///     so accept anything JSON-scalar and stringify it.
     #[serde(
         rename = "Description",
         default,
@@ -383,8 +383,8 @@ pub(crate) struct Fields {
     #[serde(rename = "LookupBitEnumeration")]
     pub enum_bit_name: Option<String>,
     /// 16. Constant this field must hold for the variant to apply.
-    /// CANboat identifies a polymorphic variant by the conjunction of every
-    /// field carrying a `Match`, not by the first one alone.
+    ///     CANboat identifies a polymorphic variant by the conjunction of every
+    ///     field carrying a `Match`, not by the first one alone.
     #[serde(rename = "Match")]
     pub match_value: Option<u32>,
     /// 17. Raw value meaning "data not available".
