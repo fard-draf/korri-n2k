@@ -1,6 +1,5 @@
 //! SAE J1939 / NMEA 2000 address-claim algorithm:
 //! emit PGN 60928, listen for conflicts, and fall back to alternative addresses when needed.
-use crate::error::ExtractionError;
 use crate::protocol::constants::addr_mgmt_pgns::{ADDR_CLAIM_ID_BASE, CLAIM_PGN_60928};
 use crate::protocol::constants::address::{self, NULL_ADDR_254};
 use crate::protocol::management::iso_name::IsoName;
@@ -131,7 +130,7 @@ pub enum ClaimRelation {
 /// Classify a claim from the bus. Non-global claims are unrelated.
 /// The caller must distinguish local loopback from bus traffic.
 pub fn classify_claim(frame: &CanFrame, my_name: IsoName, local_address: u8) -> ClaimRelation {
-    let Ok(their_name) = extract_name_from_claim(frame) else {
+    let Some(their_name) = extract_name_from_claim(frame) else {
         return ClaimRelation::Unrelated;
     };
     #[cfg(feature = "defmt")]
@@ -155,16 +154,11 @@ pub fn classify_claim(frame: &CanFrame, my_name: IsoName, local_address: u8) -> 
     }
 }
 
-/// Extracts the NAME from a global Address Claim frame (PGN 60928).
-pub(super) fn extract_name_from_claim(frame: &CanFrame) -> Result<IsoName, ExtractionError> {
-    if frame.id.pgn() != CLAIM_PGN_60928 || frame.id.destination() != Some(address::GLOBAL) {
-        return Err(ExtractionError::InvalidIncomingFrame);
-    }
-    if frame.len != 8usize {
-        return Err(ExtractionError::InvalidDataLen);
-    }
-
-    Ok(IsoName::from_raw(u64::from_le_bytes(frame.data)))
+/// Extracts the NAME from a global Address Claim frame (PGN 60928), `None` for any other.
+pub(super) fn extract_name_from_claim(frame: &CanFrame) -> Option<IsoName> {
+    let is_claim =
+        frame.id.pgn() == CLAIM_PGN_60928 && frame.id.destination() == Some(address::GLOBAL);
+    (is_claim && frame.len == 8).then(|| IsoName::from_raw(u64::from_le_bytes(frame.data)))
 }
 
 //==================================================================================TESTS

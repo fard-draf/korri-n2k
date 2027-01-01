@@ -33,7 +33,7 @@ Each field plays a specific role in bus arbitration, message identification, and
 
 - **Definition:** An **8-bit** field whose meaning depends on `PF`.
 - **Technical Role:** The chameleon field of the header:
-  - In **PDU1** mode, `PS` contains the destination address (0–251).
+  - In **PDU1** mode, `PS` contains the destination address (0–251, or 255 for all nodes).
   - In **PDU2** mode, `PS` is the least significant byte of the PGN.
 - **Architectural Impact:** A Rust representation of an NMEA 2000 header should model this duality explicitly. An `enum` or an `Option<u8>` for the destination is idiomatic and safe.
 

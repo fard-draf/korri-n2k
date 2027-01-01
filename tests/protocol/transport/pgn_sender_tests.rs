@@ -202,7 +202,7 @@ async fn an_identifier_error_sends_nothing() {
     let missing = send(&Payload::of(8), ADDRESSED_PGN, None, &mut bus, &mut timer).await;
     assert!(matches!(
         missing,
-        Err(SendPgnError::Build(CanIdBuildError::InvalidForBroadcast))
+        Err(SendPgnError::Build(CanIdBuildError::MissingDestination))
     ));
     // PGN past 18 bits.
     let past = send(

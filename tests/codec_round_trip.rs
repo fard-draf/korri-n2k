@@ -47,6 +47,8 @@ const HAND_PREFIXES: &[(&str, &[u8])] = &[
     ("Pgn65305", &[0x41, 0x9F, 0x00, 0x02]),
     // Simnet, command type 10, event 26: autopilot change-course reply.
     ("Pgn130851", &[0x41, 0x9F, 0x00, 0x00, 0x00, 0x0A, 0x1A]),
+    // Two databases with a comment: a random 16-bit counter is always past the capacity.
+    ("Pgn130072", &[0x00, 0x00, 0x02, 0x00]),
     // Airmar (135) POST with two test/result pairs.
     ("Pgn130944", &[0x87, 0x98, 0xFE, 0x02]),
 ];
@@ -243,9 +245,9 @@ fn can_id_round_trips_over_the_pgn_space() {
         let is_pdu1 = ((pgn >> 8) & 0xFF) < 240;
         for &src in &[0u8, 1, 128, 251, 254, 255] {
             for &priority in &[0u8, 3, 7] {
-                let mut builder = CanId::builder(pgn, src).priority(priority);
+                let mut builder = CanId::builder(pgn, src).with_priority(priority);
                 if is_pdu1 {
-                    builder = builder.destination(255);
+                    builder = builder.to_destination(255);
                 }
                 let Ok(id) = builder.build() else { continue };
                 samples += 1;
@@ -286,6 +288,7 @@ fn decode_encode_decode_is_a_fixed_point_for_every_supported_pgn() {
     idempotent::<Pgn127500>("Pgn127500", &mut failures);
     idempotent::<Pgn127501>("Pgn127501", &mut failures);
     idempotent::<Pgn127502>("Pgn127502", &mut failures);
+    idempotent::<Pgn127504>("Pgn127504", &mut failures);
     idempotent::<Pgn127506>("Pgn127506", &mut failures);
     idempotent::<Pgn127507>("Pgn127507", &mut failures);
     idempotent::<Pgn127509>("Pgn127509", &mut failures);
@@ -348,6 +351,7 @@ fn decode_encode_decode_is_a_fixed_point_for_every_supported_pgn() {
     idempotent::<Pgn129806>("Pgn129806", &mut failures);
     idempotent::<Pgn129807>("Pgn129807", &mut failures);
     idempotent::<Pgn129813>("Pgn129813", &mut failures);
+    idempotent::<Pgn129816>("Pgn129816", &mut failures);
     idempotent::<Pgn130052>("Pgn130052", &mut failures);
     idempotent::<Pgn130053>("Pgn130053", &mut failures);
     idempotent::<Pgn130054>("Pgn130054", &mut failures);
@@ -356,8 +360,14 @@ fn decode_encode_decode_is_a_fixed_point_for_every_supported_pgn() {
     idempotent::<Pgn130064>("Pgn130064", &mut failures);
     idempotent::<Pgn130065>("Pgn130065", &mut failures);
     idempotent::<Pgn130066>("Pgn130066", &mut failures);
+    idempotent::<Pgn130067>("Pgn130067", &mut failures);
+    idempotent::<Pgn130068>("Pgn130068", &mut failures);
+    idempotent::<Pgn130069>("Pgn130069", &mut failures);
     idempotent::<Pgn130070>("Pgn130070", &mut failures);
+    idempotent::<Pgn130071>("Pgn130071", &mut failures);
+    idempotent::<Pgn130072>("Pgn130072", &mut failures);
     idempotent::<Pgn130073>("Pgn130073", &mut failures);
+    idempotent::<Pgn130074>("Pgn130074", &mut failures);
     idempotent::<Pgn130312>("Pgn130312", &mut failures);
     idempotent::<Pgn130313>("Pgn130313", &mut failures);
     idempotent::<Pgn130314>("Pgn130314", &mut failures);
@@ -390,6 +400,7 @@ fn decode_encode_decode_is_a_fixed_point_for_every_supported_pgn() {
     idempotent::<Pgn130578>("Pgn130578", &mut failures);
     idempotent::<Pgn130579>("Pgn130579", &mut failures);
     idempotent::<Pgn130580>("Pgn130580", &mut failures);
+    idempotent::<Pgn130581>("Pgn130581", &mut failures);
     idempotent::<Pgn130582>("Pgn130582", &mut failures);
     idempotent::<Pgn130583>("Pgn130583", &mut failures);
     idempotent::<Pgn130585>("Pgn130585", &mut failures);

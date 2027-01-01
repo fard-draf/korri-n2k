@@ -546,6 +546,10 @@
       "name": "AC Input Status"
     },
     {
+      "id": 127504,
+      "name": "AC Output Status"
+    },
+    {
       "id": 127505,
       "name": "Fluid Level"
     },
@@ -874,6 +878,10 @@
       "name": "AIS Long-Range Broadcast Message"
     },
     {
+      "id": 129816,
+      "name": "AIS Acknowledge (Binary)"
+    },
+    {
       "id": 130052,
       "name": "Loran-C TD Data"
     },
@@ -906,12 +914,36 @@
       "name": "Route and WP Service - Route/WP-List Attributes"
     },
     {
+      "id": 130067,
+      "name": "Route and WP Service - Route - WP Name & Position"
+    },
+    {
+      "id": 130068,
+      "name": "Route and WP Service - Route - WP Name"
+    },
+    {
+      "id": 130069,
+      "name": "Route and WP Service - XTE Limit & Navigation Method"
+    },
+    {
       "id": 130070,
       "name": "Route and WP Service - WP Comment"
     },
     {
+      "id": 130071,
+      "name": "Route and WP Service - Route Comment"
+    },
+    {
+      "id": 130072,
+      "name": "Route and WP Service - Database Comment"
+    },
+    {
       "id": 130073,
       "name": "Route and WP Service - Radius of Turn"
+    },
+    {
+      "id": 130074,
+      "name": "Route and WP Service - WP List - WP Name & Position"
     },
     {
       "id": 130306,
@@ -1052,6 +1084,10 @@
     {
       "id": 130580,
       "name": "System Configuration (deprecated)"
+    },
+    {
+      "id": 130581,
+      "name": "Zone Configuration (deprecated)"
     },
     {
       "id": 130582,
@@ -1289,59 +1325,14 @@
       "reason": "generator refuses: [MESSAGE]:Unvalid bitlength for [PGN]:value, [COMMENT]:build.rs / map_type"
     },
     {
-      "id": 127504,
-      "name": "AC Output Status",
-      "reason": "compiles alone; `LineInfo` repeating-group struct collides with the one of 127503"
-    },
-    {
       "id": 129808,
       "name": "DSC Distress Call Information (+1 variants)",
       "reason": "generated code does not compile: could not compile `korri-n2k` (lib) due to 44 previous errors; 64 warnings emitted"
     },
     {
-      "id": 129816,
-      "name": "AIS Acknowledge (Binary)",
-      "reason": "compiles alone; `DestinationIdInfo` repeating-group struct collides with the one of 129796"
-    },
-    {
-      "id": 130067,
-      "name": "Route and WP Service - Route - WP Name & Position",
-      "reason": "compiles alone; `WpIdInfo` repeating-group struct collides with the one of 129285, 130068 and 130074"
-    },
-    {
-      "id": 130068,
-      "name": "Route and WP Service - Route - WP Name",
-      "reason": "compiles alone; `WpIdInfo` repeating-group struct collides with the one of 129285, 130067 and 130074"
-    },
-    {
-      "id": 130069,
-      "name": "Route and WP Service - XTE Limit & Navigation Method",
-      "reason": "compiles alone; `DatabaseIdInfo` repeating-group struct collides with the one of 130064 and 130072"
-    },
-    {
-      "id": 130071,
-      "name": "Route and WP Service - Route Comment",
-      "reason": "compiles alone; `RouteIdInfo` repeating-group struct collides with the one of 130065"
-    },
-    {
-      "id": 130072,
-      "name": "Route and WP Service - Database Comment",
-      "reason": "compiles alone; `DatabaseIdInfo` repeating-group struct collides with the one of 130064 and 130069"
-    },
-    {
-      "id": 130074,
-      "name": "Route and WP Service - WP List - WP Name & Position",
-      "reason": "compiles alone; `WpIdInfo` repeating-group struct collides with the one of 129285, 130067 and 130068"
-    },
-    {
       "id": 130573,
       "name": "Supported Source Data",
       "reason": "generated code does not compile: could not compile `korri-n2k` (lib) due to 12 previous errors; 64 warnings emitted"
-    },
-    {
-      "id": 130581,
-      "name": "Zone Configuration (deprecated)",
-      "reason": "compiles alone; `ZoneIdInfo` repeating-group struct collides with the one of 130574"
     },
     {
       "id": 130584,

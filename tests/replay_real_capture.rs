@@ -420,6 +420,9 @@ fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
         127503 => Pgn127503::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
+        127504 => Pgn127504::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
         127505 => Pgn127505::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
@@ -666,6 +669,9 @@ fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
         129813 => Pgn129813::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
+        129816 => Pgn129816::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
         130052 => Pgn130052::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
@@ -690,10 +696,28 @@ fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
         130066 => Pgn130066::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
+        130067 => Pgn130067::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
+        130068 => Pgn130068::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
+        130069 => Pgn130069::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
         130070 => Pgn130070::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
+        130071 => Pgn130071::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
+        130072 => Pgn130072::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
         130073 => Pgn130073::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
+        130074 => Pgn130074::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
         130306 => Pgn130306::from_payload(data)
@@ -799,6 +823,9 @@ fn decode(pgn: u32, data: &[u8]) -> Option<Result<(), String>> {
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
         130580 => Pgn130580::from_payload(data)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}")),
+        130581 => Pgn130581::from_payload(data)
             .map(|_| ())
             .map_err(|e| format!("{e:?}")),
         130582 => Pgn130582::from_payload(data)

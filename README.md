@@ -175,8 +175,10 @@ each):
 
 | Manifest | PGNs | Descriptors | `.rodata` | `.text` |
 |---|---|---|---|---|
-| default | 42 | 49 | ~79 KB | +13 KB |
-| `full-pgns` | 313 | 474 | ~573 KB | +48 KB |
+| default | 43 | 50 | ~79 KB | +13 KB |
+| `full-pgns` | 324 | 484 | ~573 KB | +48 KB |
+
+Sizes were measured with 42 and 313 PGNs.
 
 On a microcontroller, use a custom `KORRI_N2K_MANIFEST_PATH` listing only the
 PGNs you monitor.

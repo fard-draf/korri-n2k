@@ -120,6 +120,7 @@ fn no_payload_panics_any_supported_pgn() {
     sweep::<Pgn127500>();
     sweep::<Pgn127501>();
     sweep::<Pgn127502>();
+    sweep::<Pgn127504>();
     sweep::<Pgn127506>();
     sweep::<Pgn127507>();
     sweep::<Pgn127509>();
@@ -182,6 +183,7 @@ fn no_payload_panics_any_supported_pgn() {
     sweep::<Pgn129806>();
     sweep::<Pgn129807>();
     sweep::<Pgn129813>();
+    sweep::<Pgn129816>();
     sweep::<Pgn130052>();
     sweep::<Pgn130053>();
     sweep::<Pgn130054>();
@@ -190,8 +192,14 @@ fn no_payload_panics_any_supported_pgn() {
     sweep::<Pgn130064>();
     sweep::<Pgn130065>();
     sweep::<Pgn130066>();
+    sweep::<Pgn130067>();
+    sweep::<Pgn130068>();
+    sweep::<Pgn130069>();
     sweep::<Pgn130070>();
+    sweep::<Pgn130071>();
+    sweep::<Pgn130072>();
     sweep::<Pgn130073>();
+    sweep::<Pgn130074>();
     sweep::<Pgn130312>();
     sweep::<Pgn130313>();
     sweep::<Pgn130314>();
@@ -224,6 +232,7 @@ fn no_payload_panics_any_supported_pgn() {
     sweep::<Pgn130578>();
     sweep::<Pgn130579>();
     sweep::<Pgn130580>();
+    sweep::<Pgn130581>();
     sweep::<Pgn130582>();
     sweep::<Pgn130583>();
     sweep::<Pgn130585>();

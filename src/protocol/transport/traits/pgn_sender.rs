@@ -38,8 +38,9 @@ pub trait PgnSender: CanBus {
     ///
     /// * `pgn_data` – PGN data structure implementing [`PgnData`]
     /// * `pgn` – Parameter Group Number
-    /// * `source_address` – Source address (0-253)
-    /// * `destination` – Optional destination (None = broadcast)
+    /// * `source_address` – Source address (0-251)
+    /// * `destination` – `None` for a broadcast PGN (PF ≥ 240). An addressed PGN needs
+    ///   `Some`, with 255 to reach everyone
     /// * `timer` – Timer to enforce inter-frame delays
     ///
     /// # Errors
@@ -59,7 +60,8 @@ pub trait PgnSender: CanBus {
     ///
     /// let mut pgn = Pgn127503::new();
     /// pgn.instance = 0;
-    /// pgn.number_of_lines = 1;
+    /// pgn.lines_count = 1;
+    /// pgn.lines[0].voltage = 230.0;
     ///
     /// // Send with automatic inter-frame delays
     /// can_bus.send_pgn(&pgn, 127503, my_address, None, &mut timer).await?;

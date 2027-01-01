@@ -6,26 +6,23 @@ use thiserror_no_std::Error;
 
 #[derive(Error, Debug)]
 /// Errors that can occur while building a 29-bit CAN identifier.
+#[non_exhaustive]
 pub enum CanIdBuildError {
     /// Provided parameters do not produce a valid identifier.
     #[error("Invalid data")]
     InvalidData,
 
-    /// The destination address violates protocol constraints.
-    #[error("Invalid destination")]
-    InvalidDestination,
+    /// An addressed PGN (PF < 240) needs a destination, 255 to reach everyone.
+    #[error("Addressed PGN without a destination")]
+    MissingDestination,
 
-    /// Attempt to build a broadcast message (PDU2) with PF < 240.
-    #[error("Invalid for broadcast message: PF is too low")]
-    InvalidForBroadcast,
+    /// A broadcast PGN (PF ≥ 240) cannot carry a destination.
+    #[error("Broadcast PGN with a destination")]
+    UnexpectedDestination,
 
-    /// Attempt to send an addressed message (PDU1) with PF ≥ 240.
-    #[error("Invalid for addressed message: PF is too high: {pgn}")]
-    InvalidForFocusedMessage { pgn: u8 },
-
-    /// In PDU1 the lower 8 bits of the PGN must remain zero.
-    #[error("PDU1 PGNs require PS = 0")]
-    PsFocusMessageMustBeNull,
+    /// The low byte of an addressed PGN must be zero: the destination takes its place.
+    #[error("Addressed PGN with a non-zero low byte")]
+    NonZeroPduSpecific,
 
     /// No payload available to build the frame.
     #[error("Payload is empty: unable to build")]
@@ -34,6 +31,7 @@ pub enum CanIdBuildError {
 
 #[derive(Error, Debug)]
 /// Claim failure decided from frame content alone. No I/O, fully reproducible.
+#[non_exhaustive]
 pub enum ClaimFault {
     /// IsoName and Address Claim Strategy are inconsistents.
     #[error("Inconsistent match between IsoName and Address Claim Strategy")]
@@ -46,39 +44,16 @@ pub enum ClaimFault {
     /// Failed to gather the information required to claim an address.
     #[error("Request address claim error")]
     RequestAddressClaimErr,
-
-    /// Failed to extract business data.
-    #[error(transparent)]
-    Extraction(#[from] ExtractionError),
-}
-
-#[derive(Debug, Error)]
-/// Failures while extracting information from a raw CAN frame.
-pub enum ExtractionError {
-    /// The frame does not conform to the NMEA 2000 specification.
-    #[error("Invalid incoming N2K frame")]
-    InvalidIncomingFrame,
-
-    /// Payload length does not match the PGN descriptor.
-    #[error("Invalid data length for PGN")]
-    InvalidDataLen,
 }
 
 //================================================================================CODEC_ERROR
 #[derive(Debug, Error)]
 /// Issues encountered while serializing a PGN into a buffer.
+#[non_exhaustive]
 pub enum SerializationError {
-    /// Provided buffer is too small for the payload.
-    #[error("Buffer too small")]
-    BufferTooSmall,
-
     /// Data does not satisfy the descriptor constraints.
     #[error("Invalid data")]
     InvalidData,
-
-    /// Code generator detected a malformed repeating PGN definition.
-    #[error("Invalid repetitive PGN definition for {data}")]
-    RepeatitiveError { data: u32 },
 
     /// Field length is not an acceptable bit multiple.
     #[error("Invalid field bit length for {field_name}")]
@@ -110,6 +85,7 @@ pub enum SerializationError {
 
 #[derive(Error, Debug)]
 /// Errors raised while deserializing a CAN buffer into a PGN structure.
+#[non_exhaustive]
 pub enum DeserializationError {
     /// Payload size does not match the expected schema.
     #[error("Invalid data length")]
@@ -118,18 +94,6 @@ pub enum DeserializationError {
     /// Bits read from the buffer cannot be interpreted according to the descriptor.
     #[error("Malformed data")]
     MalformedData,
-
-    /// Feature not implemented for this PGN yet.
-    #[error("Functionality not implemented for this PGN")]
-    NotImplemented,
-
-    /// Indirect field depends on a lookup table that is missing.
-    #[error("Missing Indirect Lookup Reference for descriptor {desc}: {pgn}")]
-    MissingIndirectLookupRef { desc: u32, pgn: &'static str },
-
-    /// Dependent field is missing or was not populated.
-    #[error("Dependency field not found {dep} for pgn {desc}")]
-    DependencyFieldNotFound { dep: &'static str, desc: u32 },
 
     /// Field kind not supported by the parser.
     #[error("Unsupported field kind {field_kind:?}")]
@@ -151,10 +115,6 @@ pub enum DeserializationError {
         max: usize,
     },
 
-    /// Error bubbled up from the generic codec engine.
-    #[error("Codec Error: {source}")]
-    CodecError { source: CodecError },
-
     /// Bit-level access on the buffer failed (out of bounds, misalignment…).
     #[error("BitReader error: {err}")]
     BitReaderError { err: BitReaderError },
@@ -162,6 +122,7 @@ pub enum DeserializationError {
 
 #[derive(Error, Debug)]
 /// Shared error abstraction for conversion helpers.
+#[non_exhaustive]
 pub enum CodecError {
     /// Value type is incompatible with the algorithm.
     #[error("Data type mismatch for {value_kind}, function: {func}")]
@@ -174,8 +135,10 @@ pub enum CodecError {
 //==================================================================================SEND_ERROR
 #[derive(Debug, Error)]
 /// Errors encountered when sending a PGN (build + transmit).
+#[non_exhaustive]
 pub enum SendPgnError<E: core::fmt::Debug> {
-    /// PGN serialization failed.
+    /// PGN serialization failed. The cause is left out, its text would cost a firmware
+    /// kilobytes of flash: `PgnData::to_payload` returns it.
     #[error("Serialization failed")]
     Serialization,
 
@@ -186,15 +149,12 @@ pub enum SendPgnError<E: core::fmt::Debug> {
     /// CAN layer refused or failed to send the frame.
     #[error("CAN bus send error: {0:?}")]
     Send(E),
-
-    /// No address acquired yet: nothing may be emitted.
-    #[error("No address claimed")]
-    NotClaimed,
 }
 
 //==================================================================================BITREADER_ERRORS
 #[derive(Debug, Error)]
 /// Errors raised during bitwise buffer reads.
+#[non_exhaustive]
 pub enum BitReaderError {
     /// Attempted to read past the end of the buffer.
     #[error("Attempted to read out of bounds -> asked: {asked}, available: {available}")]
@@ -211,6 +171,7 @@ pub enum BitReaderError {
 //==================================================================================BITREADER_ERRORS
 #[derive(Debug, Error)]
 /// Errors raised during bitwise writes into a buffer.
+#[non_exhaustive]
 pub enum BitWriterError {
     /// Attempted to write beyond the provided capacity.
     #[error("Attempted to write out of bounds -> asked: {asked}, available: {available}")]

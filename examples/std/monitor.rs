@@ -122,7 +122,7 @@ fn incoming_frames() -> Vec<CanFrame> {
     // Polymorphic 60416: Group Function Code = 16 (RTS), 18 bytes in 3 packets, PGN 126996
     frames.push(CanFrame {
         id: CanId::builder(60416, 10)
-            .destination(255)
+            .to_destination(255)
             .build()
             .expect("valid id"),
         data: [16, 18, 0, 3, 0xFF, 0x14, 0xF0, 0x01],

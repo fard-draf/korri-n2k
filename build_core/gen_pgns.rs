@@ -194,7 +194,8 @@ fn generate_pgn_code(
     let mut buffer = String::new();
 
     // Extract metadata for repeating fields (if any)
-    let repeating_info = RepeatingFieldSetInfo::extract_from_pgn(pgn, 1);
+    let is_poly = poly_pgns_map.contains_key(&pgn.pgn_id);
+    let repeating_info = RepeatingFieldSetInfo::extract_from_pgn(pgn, 1, is_poly);
 
     // Generate the repeating-field structure when applicable
     if let Some(ref info) = repeating_info {
@@ -207,13 +208,12 @@ fn generate_pgn_code(
     }
 
     // Generate the polymorphic enumeration when applicable
-    if poly_pgns_map.contains_key(&pgn.pgn_id) && !poly_pgns_id_vec.contains(&pgn.pgn_id) {
+    if is_poly && !poly_pgns_id_vec.contains(&pgn.pgn_id) {
         buffer.push_str(&generate_enum_definition(pgn, poly_pgns_map)?);
         buffer.push_str(&generate_enum_trait_impl(pgn, poly_pgns_map)?);
         poly_pgns_id_vec.push(pgn.pgn_id);
     }
 
-    let is_poly = poly_pgns_id_vec.contains(&pgn.pgn_id);
     buffer.push_str(&generate_struct_definition(
         pgn,
         is_poly,
@@ -275,15 +275,7 @@ fn generate_struct_definition(
 ) -> Result<String, BuildError> {
     // TODO!: Implement PGNs with dynamic or variable-sized payloads
     let mut buffer = String::new();
-    let struct_name = if is_poly {
-        format!(
-            "Pgn{}{}",
-            pgn.pgn_id,
-            to_pascal_case(&pgn.pgn_name, PascalCaseMode::Soft)
-        )
-    } else {
-        format! {"Pgn{}", pgn.pgn_id}
-    };
+    let struct_name = pgn_struct_name(pgn, is_poly);
 
     writeln!(buffer, "#[derive(Debug, PartialEq, Copy, Clone)]")?;
 
@@ -687,22 +679,14 @@ fn generate_impl_bloc_with_descriptor(
     // Extract repeating-field information.
     // Note: unlike struct/trait generation we MUST keep repeating fields inside the
     // descriptor because the codec engine relies on them for the binary layout.
-    let repeating_info = RepeatingFieldSetInfo::extract_from_pgn(pgn, 1);
+    let repeating_info = RepeatingFieldSetInfo::extract_from_pgn(pgn, 1, is_poly);
     let mut buffer = String::new();
-    let pgn_id = if is_poly {
-        format!(
-            "{}{}",
-            pgn.pgn_id,
-            to_pascal_case(&pgn.pgn_name, PascalCaseMode::Soft)
-        )
-    } else {
-        format!("{}", pgn.pgn_id)
-    };
-    let struct_name = format!("Pgn{}", pgn_id);
+    let struct_name = pgn_struct_name(pgn, is_poly);
+    let pgn_id = struct_name.trim_start_matches("Pgn");
     let decriptor_name = if is_poly {
         format!(
             "PGN_{}_DESCRIPTOR",
-            to_snake_case(&pgn_id, "POLY").to_uppercase()
+            to_snake_case(pgn_id, "POLY").to_uppercase()
         )
     } else {
         format!("PGN_{}_DESCRIPTOR", pgn_id)
@@ -844,7 +828,7 @@ fn generate_impl_bloc_with_descriptor(
     writeln!(buffer)?;
     buffer.push_str(&generate_new_fn(
         pgn,
-        RepeatingFieldSetInfo::extract_from_pgn(pgn, 1).as_ref(),
+        RepeatingFieldSetInfo::extract_from_pgn(pgn, 1, is_poly).as_ref(),
         lookup_enum_map,
         lookup_indir_map,
     )?);
@@ -963,17 +947,7 @@ fn generate_trait_impl(
     lookup_indir_map: &HashMap<String, LookupIndirEnum>,
 ) -> Result<String, BuildError> {
     let mut buffer = String::new();
-    let pgn_id = if is_poly {
-        format!(
-            "{}{}",
-            pgn.pgn_id,
-            to_pascal_case(&pgn.pgn_name, PascalCaseMode::Soft)
-        )
-    } else {
-        format!("{}", pgn.pgn_id)
-    };
-
-    let struct_name = format!("Pgn{}", pgn_id);
+    let struct_name = pgn_struct_name(pgn, is_poly);
 
     // Implement PgnData
     if !is_poly {

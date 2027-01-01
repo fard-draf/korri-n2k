@@ -1,5 +1,8 @@
 use crate::protocol::{
-    constants::{addr_mgmt_pgns::COMMAND_ADDR_65240, address::CLAIMABLE_COUNT},
+    constants::{
+        addr_mgmt_pgns::COMMAND_ADDR_65240,
+        address::{CLAIMABLE_COUNT, GLOBAL},
+    },
     transport::can_id::CanIdBuilder,
 };
 

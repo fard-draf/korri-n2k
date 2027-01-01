@@ -160,7 +160,7 @@ fn test_builder_identifier_error_is_yielded_once() {
 
     assert!(matches!(
         iter.next(),
-        Some(Err(CanIdBuildError::InvalidForBroadcast))
+        Some(Err(CanIdBuildError::MissingDestination))
     ));
     assert!(iter.next().is_none());
 }

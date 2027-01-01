@@ -1,6 +1,7 @@
 //! Validate address-management and network-discovery logic.
 #[cfg(feature = "tokio")]
 mod address_claiming_test;
+#[cfg(any(feature = "embassy", feature = "tokio"))]
 mod address_manager_test;
 #[cfg(all(feature = "embassy", not(feature = "tokio")))]
 mod address_supervisor_test;

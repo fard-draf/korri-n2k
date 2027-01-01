@@ -38,7 +38,7 @@ pub(crate) struct RepeatingFieldSetInfo {
     /// Number of consecutive fields that form the group
     pub size: usize,
 
-    /// Name of the generated struct for the group (e.g. "SatelliteInfo")
+    /// Name of the generated struct for the group (e.g. "Pgn129540PrnInfo")
     pub struct_name: String,
 
     /// Name of the array field in the parent struct (e.g. "satellites")
@@ -57,10 +57,11 @@ impl RepeatingFieldSetInfo {
     /// # Arguments
     /// * `pgn` - Full PGN definition from canboat.json
     /// * `set_number` - Group number (1, 2, or 3)
+    /// * `is_poly` - Whether the PGN has variants, which then name their own struct
     ///
     /// # Returns
     /// Returns `Some(RepeatingFieldSetInfo)` if the group exists, `None` otherwise.
-    pub fn extract_from_pgn(pgn: &PgnInstructions, set_number: u8) -> Option<Self> {
+    pub fn extract_from_pgn(pgn: &PgnInstructions, set_number: u8, is_poly: bool) -> Option<Self> {
         // Extract metadata depending on the group number.
         // IMPORTANT: start/count fields reference Orders, not indices.
         let (size, start_field_order, count_field_order) = match set_number {
@@ -86,17 +87,15 @@ impl RepeatingFieldSetInfo {
         let count_field_index =
             count_field_order.and_then(|order| pgn.fields.iter().position(|f| f.order == order));
 
-        // Derive the nested struct name from the group's first field.
-        // Example: "satellitePrn" → "SatellitePrnInfo".
-        // More reliable than using the counter, which may have ambiguous names.
-        let struct_name = {
-            let first_field = pgn.fields.get(start_field_index)?;
-            let base_name = to_pascal_case(&first_field.id, PascalCaseMode::Soft);
-            format!("{}Info", base_name)
-        };
+        // Name the group after its first field ("satellitePrn" → "SatellitePrn"): the counter
+        // may have an ambiguous name. Other PGNs start a group with the same field, so the
+        // struct also carries the name of its parent.
+        let first_field = pgn.fields.get(start_field_index)?;
+        let base_name = to_pascal_case(&first_field.id, PascalCaseMode::Soft);
+        let struct_name = format!("{}{}Info", pgn_struct_name(pgn, is_poly), base_name);
 
-        // Array name: plural snake_case form of the struct name ("SatelliteInfo" → "satellites").
-        let array_field_name = pluralize_field_name(&struct_name);
+        // Array name: plural snake_case form of the group name ("Satellite" → "satellites").
+        let array_field_name = pluralize_field_name(&base_name);
 
         // Counter name: array name + "_count" ("satellites" → "satellites_count").
         let count_field_name = format!("{}_count", array_field_name);
@@ -116,15 +115,12 @@ impl RepeatingFieldSetInfo {
     }
 }
 
-/// Convert the struct name into a plural snake_case array field name.
+/// Convert the group name into a plural snake_case array field name.
 ///
 /// **Examples**:
-/// - "SatelliteInfo" → "satellites"
-/// - "ReferenceStationInfo" → "reference_stations"
-fn pluralize_field_name(struct_name: &str) -> String {
-    // Remove "Info" suffix
-    let base = struct_name.trim_end_matches("Info");
-
+/// - "Satellite" → "satellites"
+/// - "ReferenceStation" → "reference_stations"
+fn pluralize_field_name(base: &str) -> String {
     // Convert to snake_case (empty suffix)
     let snake = to_snake_case(base, "");
 
@@ -188,7 +184,7 @@ fn calculate_max_repetitions(pgn: &PgnInstructions, start_index: usize, size: us
 /// /// Represents a single element of the repeating data array in the parent PGN.
 /// /// The number of instances is controlled by the 'prn' counter (index 4).
 /// #[derive(Debug, Clone, Copy, PartialEq)]
-/// pub struct SatelliteInfo {
+/// pub struct Pgn129540SatelliteInfo {
 ///     /// Elevation angle of satellite (degrees)
 ///     pub elevation: i16,
 ///     /// Azimuth angle of satellite (degrees)
@@ -278,7 +274,7 @@ pub(crate) fn generate_repetitive_struct(
 /// ///
 /// /// Maximum size: 16 satellites
 /// /// Number of valid entries: see the 'satellites_count' field
-/// pub satellites: [SatelliteInfo; 16],
+/// pub satellites: [Pgn129540SatelliteInfo; 16],
 ///
 /// /// Number of valid satellites in the array
 /// ///
@@ -624,11 +620,11 @@ mod tests {
 
     #[test]
     fn test_pluralize_field_name() {
-        assert_eq!(pluralize_field_name("SatelliteInfo"), "satellites");
+        assert_eq!(pluralize_field_name("Satellite"), "satellites");
         assert_eq!(
-            pluralize_field_name("ReferenceStationInfo"),
+            pluralize_field_name("ReferenceStation"),
             "reference_stations"
         );
-        assert_eq!(pluralize_field_name("ItemInfo"), "items");
+        assert_eq!(pluralize_field_name("Item"), "items");
     }
 }

@@ -12,6 +12,11 @@ upstream: renamed lookups, corrected layouts, new variants. The engine gains
 instead of rejected.
 
 ### Added
+- `CanId::is_for(address)`: whether a node holding that address is a recipient,
+  be it named, or reached by a global or a broadcast frame.
+- Nine PGNs in `full-pgns`, previously left out because the type of their
+  repeating group had the name of another PGN's: 127504, 129816, 130067,
+  130068, 130069, 130071, 130072, 130074 and 130581. That makes 324.
 - `AddressRequester::poll_with_diagnostic` reports `NameSeenAtTwoAddresses`
   when a NAME still in the discovery catalogue is observed at another address.
   This is not proof of two devices. The existing `poll` keeps its signature
@@ -86,6 +91,22 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `CanIdBuildError` names what it reports, and carries no data.
+  `InvalidForBroadcast` becomes `MissingDestination`, `InvalidForFocusedMessage
+  { pgn }` `UnexpectedDestination` (its `pgn` held the PF byte), and
+  `PsFocusMessageMustBeNull` `NonZeroPduSpecific`.
+- **BREAKING**: the error enums, `ClaimEvent`, `ClaimOutput` and `FieldReading`
+  are `#[non_exhaustive]`, so that adding to them is no longer a breaking
+  change. A `match` on the enums needs a `_` arm. The two structs can no longer
+  be built outside the crate, and destructuring them needs `..`. `ClaimStatus`, `ProcessResult` and
+  `RequestAction` stay exhaustive: an application has to handle every case.
+- **BREAKING**: `AddressManager` only exists with `embassy` or `tokio`. Without
+  a runtime nothing could drive it: use `AddressClaimEngine`.
+- **BREAKING**: the type of a repeating group is named after its PGN struct:
+  `LineInfo` becomes `Pgn127503LineInfo`, `PrnInfo` `Pgn129540PrnInfo` and
+  `ReferenceStationTypeInfo` `Pgn129029ReferenceStationTypeInfo`. Two PGNs
+  whose groups start with the same field no longer collide. Array and counter
+  fields keep their names.
 - **BREAKING**: on targets without atomic read-modify-write (riscv32imc,
   thumbv6m), a binary that builds messages to send needs a `critical-section`
   implementation, or linking fails on `_critical_section_1_0_acquire`.
@@ -110,8 +131,8 @@ instead of rejected.
   without sending Cannot Claim. A held address is retained and defended at most
   once per 250 ms against same-NAME claims. Same-NAME Cannot Claim frames (SA 254)
   do not trigger either behavior.
-- **BREAKING**: `ClaimOutput` gains `event: Option<ClaimEvent>`; use `..` in
-  destructuring matches or handle the new field. `ClaimRelation::OwnClaim`
+- **BREAKING**: `ClaimOutput` gains `event: Option<ClaimEvent>`; destructuring
+  it now needs `..`. `ClaimRelation::OwnClaim`
   becomes `SameName` for bus traffic. Bare-metal drivers must feed known local
   echoes to `AddressClaimEngine::poll_local`, not `poll`; supervisor drivers
   must not return their own transmit echoes from `CanBus::recv`.
@@ -217,7 +238,7 @@ instead of rejected.
   to 476: CANboat folded the duplicate entries `BepMarine2` and
   `HumminbirdMarineElectronics2` into them. Codes 116, 175, 200, 225, 250,
   311, 467 and 645 are no longer named and decode as `Unrecognized`.
-- **BREAKING**: in PGN 129540, `PrnInfo::reserved11` becomes
+- **BREAKING**: in PGN 129540, `reserved11` of the satellite type becomes
   `gnss_system: GnssSystem`. The four bits CANboat called reserved now name the
   constellation the satellite belongs to.
 - **BREAKING**: PGN 129039 and 129794 gain a trailing `sequence_id: u8`. 129039
@@ -417,7 +438,7 @@ instead of rejected.
   set through the public fields, and returned an identifier for another PGN
   (`0x40000 | 129029` came out as 129029) or with the priority overflowing
   into the top bits. It now returns `CanIdBuildError::InvalidData`. The
-  `with_priority` and `priority` setters still mask to 3 bits.
+  `with_priority` setter still masks to 3 bits.
 - `PgnSender::send_pgn` sliced its 223-byte buffer with the length a codec
   reported, so a third-party `PgnData` returning more panicked. It now returns
   `SendPgnError::Serialization` before any frame goes out. The generated types
@@ -433,6 +454,19 @@ instead of rejected.
   starts in the descriptor, by decoding, encoding and `for_each_field`.
 
 ### Removed
+- **BREAKING**: `CanIdBuilder::destination` and `priority`, duplicates of
+  `to_destination` and `with_priority`.
+- **BREAKING**: error variants nothing ever returned:
+  `CanIdBuildError::InvalidDestination`, `SerializationError::BufferTooSmall`
+  and `RepeatitiveError`, `DeserializationError::CodecError`, `NotImplemented`,
+  `MissingIndirectLookupRef` and `DependencyFieldNotFound`, and
+  `ClaimFault::Extraction`, with its conversion from `ExtractionError`.
+- **BREAKING**: `ExtractionError`, which no public function returned.
+- **BREAKING**: `AddressManager::send_pgn`, `send_payload` and
+  `claimed_address`, and `SendPgnError::NotClaimed`. They could never succeed:
+  only the runner completes a claim, and it owns the manager. Use
+  `AddressHandle`. `AddressManager::recv_until` is no longer public: it read
+  the bus in place of the claim engine.
 - **BREAKING**: `request_network_discovery`. It read the bus in place of the
   claim engine for 300 ms, so a competing claim received meanwhile was neither
   defended against nor obeyed. Migration: feed `AddressRequester` from
@@ -440,8 +474,7 @@ instead of rejected.
   Without a runtime, give each frame to both engines.
   The `network_discovering` module documentation has the complete loop and
   lists what a catalogue does not prove.
-- **BREAKING**: `ClaimError`, which only that function returned. `ClaimFault`
-  is unchanged.
+- **BREAKING**: `ClaimError`, which only that function returned.
 - **BREAKING**: the `AirmarFilter`, `FusionSiriusAlert` and `Seatalk1Att`
   lookup types, dropped by CANboat.
 - **BREAKING**: `Pgn126720MaretronSlaveResponse` and `Pgn130817NavicoUnknown`,
@@ -458,9 +491,8 @@ instead of rejected.
   `set_lookup_bit_map` with the unused `lookup_bit_map` parameters it fed,
   `_FORBIDEN_PGN`, and a commented-out copy of `map_type`. The generated code is
   unchanged. The `reason` of eleven `unsupported` entries of
-  `pgn_manifest.full.json` was wrong: they compile alone (127233 since the
-  multi-line fix) and collide on the name of a repeating-group struct, e.g.
-  `WpIdInfo` for 130067, 130068 and 130074.
+  `pgn_manifest.full.json` was wrong. They compile alone (127233 since the
+  multi-line fix), and the nine still listed then are now supported.
 - CI runs `cargo test --features full-pgns` and checks the build with a minimal
   custom manifest (60928 only). Neither was built before.
 - CI/HIL: the CI commands live in a `justfile` (`just ci`) that `ci.yml` calls,

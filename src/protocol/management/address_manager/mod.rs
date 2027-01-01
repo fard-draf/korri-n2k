@@ -6,29 +6,21 @@ use futures_util::{
 };
 
 use crate::{
-    error::{
-        ClaimFault::{self},
-        SendPgnError,
-    },
-    infra::codec::traits::PgnData,
+    error::ClaimFault,
     protocol::{
         management::{
-            address_claiming::{engine::AddressClaimEngine, AddressClaimStrategy},
+            address_claiming::{
+                engine::{AddressClaimEngine, ClaimOutput},
+                AddressClaimStrategy,
+            },
             iso_name::IsoName,
         },
         transport::{
             can_frame::CanFrame,
-            fast_packet::builder::FastPacketBuilder,
-            traits::{can_bus::CanBus, korri_timer::KorriTimer, pgn_sender::PgnSender},
-            FAST_PACKET_INTER_FRAME_DELAY_MS,
+            commanded_address::CommandedAddressRx,
+            traits::{can_bus::CanBus, korri_timer::KorriTimer},
         },
     },
-};
-
-#[cfg(any(test, feature = "embassy", feature = "tokio"))]
-use crate::protocol::{
-    management::address_claiming::engine::ClaimOutput,
-    transport::commanded_address::CommandedAddressRx,
 };
 
 /// Address manager: the claim engines plus the bus and clock they run on.
@@ -52,14 +44,16 @@ use crate::protocol::{
 /// initial Cannot Claim. With a queued driver, this may be frame acceptance,
 /// not physical transmission.
 ///
-/// With either runtime, ISO Commanded Address reception is available as an
-/// opt-in via `with_commanded_address_rx`; general ISO Transport Protocol is
-/// not supported.
+/// It only exists with a runtime, whose runner drives it: wrap it in an
+/// `AddressService` to send and to read the claimed address. Without a runtime, use
+/// [`AddressClaimEngine`].
+///
+/// ISO Commanded Address reception is available as an opt-in via
+/// `with_commanded_address_rx`; general ISO Transport Protocol is not supported.
 pub struct AddressManager<'a, C: CanBus, T: KorriTimer, const N: usize = 1> {
     can_bus: C,
     timer: T,
     engines: [AddressClaimEngine<'a>; N],
-    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
     commanded_address_rx: Option<CommandedAddressRx>,
 }
 
@@ -75,51 +69,6 @@ where
         strategy: AddressClaimStrategy<'a>,
     ) -> Result<Self, ClaimFault> {
         Self::with_controllers(can_bus, timer, [(name, strategy)])
-    }
-
-    /// Return None until claimed.
-    pub fn claimed_address(&self) -> Option<u8> {
-        self.claimed_address_at(0)
-    }
-
-    /// Send a PGN on the bus with automatic Fast Packet handling and inter-frame delays.
-    pub async fn send_pgn<P: PgnData>(
-        &mut self,
-        pgn_data: &P,
-        pgn: u32,
-        destination: Option<u8>,
-    ) -> Result<(), SendPgnError<C::Error>> {
-        let Some(source_addr) = self.claimed_address() else {
-            return Err(SendPgnError::NotClaimed);
-        };
-        self.can_bus
-            .send_pgn(pgn_data, pgn, source_addr, destination, &mut self.timer)
-            .await
-    }
-
-    /// Send a pre-built payload using the current logical address.
-    pub async fn send_payload(
-        &mut self,
-        pgn: u32,
-        priority: u8,
-        destination: Option<u8>,
-        payload: &[u8],
-    ) -> Result<(), SendPgnError<C::Error>> {
-        let source = self.claimed_address().ok_or(SendPgnError::NotClaimed)?;
-        let frames = FastPacketBuilder::new(pgn, source, destination, payload)
-            .with_priority(priority)
-            .build();
-        for (index, frame) in frames.enumerate() {
-            let frame = frame.map_err(SendPgnError::Build)?;
-            if index > 0 {
-                self.timer.delay_ms(FAST_PACKET_INTER_FRAME_DELAY_MS).await;
-            }
-            self.can_bus
-                .send(&frame)
-                .await
-                .map_err(SendPgnError::Send)?;
-        }
-        Ok(())
     }
 }
 
@@ -158,7 +107,6 @@ where
             can_bus,
             timer,
             engines: engines.map(|engine| engine.expect("every engine was built")),
-            #[cfg(any(test, feature = "embassy", feature = "tokio"))]
             commanded_address_rx: None,
         })
     }
@@ -166,7 +114,6 @@ where
     /// Accept ISO Commanded Address (PGN 65240) from the bus, disabled by default.
     /// Global BAM only, with one reassembly slot per manager. Commands are
     /// routed by exact NAME; the command is not authenticated or persisted.
-    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
     pub fn with_commanded_address_rx(mut self) -> Self {
         self.commanded_address_rx = Some(CommandedAddressRx::default());
         self
@@ -180,7 +127,6 @@ where
     /// Poll every engine at the same instant. Only the addressed NAME sees a
     /// completed command; a looped-back frame records its emitting controller.
     /// `loopback` holds claims already sent but not yet delivered to the engines.
-    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
     pub(crate) fn poll_all(
         &mut self,
         rx: Option<&CanFrame>,
@@ -212,7 +158,6 @@ where
     /// deadline. Each engine gets its `tx_sent` before any other poll, so none
     /// is ever polled with a send pending, which would drop its `rx`.
     /// `on_sent` sees each frame after `CanBus::send` succeeds.
-    #[cfg(any(feature = "embassy", feature = "tokio"))]
     pub(crate) async fn emit_all(
         &mut self,
         outputs: &[ClaimOutput; N],
@@ -245,12 +190,10 @@ where
 
     /// Emit a frame as is. The caller checks the source address against the
     /// one its Controller Application holds.
-    #[cfg(any(feature = "embassy", feature = "tokio"))]
     pub(crate) async fn emit_raw(&mut self, frame: &CanFrame) -> Result<(), C::Error> {
         self.can_bus.send(frame).await
     }
 
-    #[cfg(any(feature = "embassy", feature = "tokio"))]
     pub(crate) fn now_ms(&self) -> u64 {
         self.timer.now_ms()
     }
@@ -259,7 +202,7 @@ where
     /// comes first. `None` waits on the bus alone.
     ///
     /// Ok(None) means the deadline expired with no frame.
-    pub async fn recv_until(
+    pub(crate) async fn recv_until(
         &mut self,
         wake_at_ms: Option<u64>,
     ) -> Result<Option<CanFrame>, C::Error> {

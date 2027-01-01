@@ -47,7 +47,7 @@ use crate::{
     protocol::{
         constants::{
             addr_mgmt_pgns::{CLAIM_PGN_60928, REQUEST_PGN_59904, REQUEST_PGN_LEN},
-            address::{self, GLOBAL, NULL_ADDR_254},
+            address::{self, NULL_ADDR_254},
             iso_delay::{CANNOT_CLAIM_RETRY_DELAY_MS, CLAIM_DELAY_MS},
         },
         management::{
@@ -80,6 +80,7 @@ use crate::{
 ///   `Claimed` handed back with a defence frame still owes that frame to the
 ///   bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClaimOutput {
     /// The frame to emit, if any.
     pub tx: Option<CanFrame>,
@@ -93,6 +94,7 @@ pub struct ClaimOutput {
 
 /// An address-management notification. It is not a new claim status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ClaimEvent {
     /// An external Address Claim carries this Controller Application's NAME.
     /// While held, each such claim is reported, even if a defence is rate
@@ -288,7 +290,7 @@ impl<'a> AddressClaimEngine<'a> {
         }
     }
 
-    #[cfg(any(test, feature = "embassy", feature = "tokio"))]
+    #[cfg(any(feature = "embassy", feature = "tokio"))]
     pub(in crate::protocol::management) fn name(&self) -> IsoName {
         self.my_name
     }
@@ -521,11 +523,7 @@ fn is_addressed_claim_request_message(frame: &CanFrame, curr_addr: u8) -> bool {
     // The requested PGN is 3 bytes; the padding bytes are not part of it.
     let requested_pgn = u32::from_le_bytes([frame.data[0], frame.data[1], frame.data[2], 0]);
 
-    requested_pgn == CLAIM_PGN_60928
-        && frame
-            .id
-            .destination()
-            .is_some_and(|request_addr| request_addr == curr_addr || request_addr == GLOBAL)
+    requested_pgn == CLAIM_PGN_60928 && frame.id.is_for(curr_addr)
 }
 
 #[cfg(test)]

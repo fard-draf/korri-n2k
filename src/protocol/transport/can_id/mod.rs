@@ -1,6 +1,7 @@
 //! Creation and extraction of the 29-bit CAN identifiers used by
 //! NMEA 2000 (derived from the SAE J1939 specification).
 use crate::error::CanIdBuildError;
+use crate::protocol::constants::address::GLOBAL;
 
 // Define, build, and decompose an NMEA 2000 CAN identifier.
 
@@ -39,6 +40,9 @@ impl CanId {
     }
 
     /// Returns the destination address (PDU1) when the PGN requires one.
+    ///
+    /// "For everyone" has two forms: `None` for a broadcast PGN (PDU2), and the global
+    /// address 255 for an addressed one. [`is_for`](Self::is_for) covers both.
     pub fn destination(&self) -> Option<u8> {
         let pf = ((self.0 >> 16) & 0xFF) as u8;
         if (pf >> 4) & 0xF == 0xF {
@@ -47,6 +51,13 @@ impl CanId {
             let ps = ((self.0 >> 8) & 0xFF) as u8;
             Some(ps)
         }
+    }
+
+    /// Whether a node holding `address` is a recipient: the frame names it, or is for
+    /// everyone. 255 is not a wildcard here, it only matches frames for everyone.
+    pub fn is_for(&self, address: u8) -> bool {
+        self.destination()
+            .is_none_or(|destination| destination == address || destination == GLOBAL)
     }
 
     /// Eight-bit source address (logical node identifier on the N2K network).
@@ -86,26 +97,15 @@ impl CanIdBuilder {
         self
     }
 
-    /// Assigns a destination address (PDU1). Implies a directed message.
+    /// Assigns a destination address (PDU1), 255 to reach everyone.
     pub fn to_destination(mut self, destination_address: u8) -> Self {
         self.destination = Some(destination_address);
         self
     }
-    // Fluent setter-style helpers
-    /// Equivalent to `with_priority`, kept for API compatibility.
-    pub fn priority(mut self, priority: u8) -> Self {
-        self.priority = priority & 0x07;
-        self
-    }
-
-    /// Sets the destination (PDU1), overriding any previous value.
-    pub fn destination(mut self, dest: u8) -> Self {
-        self.destination = Some(dest);
-        self
-    }
 
     /// Builds the CAN identifier while applying J1939 rules:
-    /// - PF < 240 → addressed message (PDU1): `destination` mandatory and PGN PS byte must be `0`
+    /// - PF < 240 → addressed message (PDU1): `destination` mandatory, even to reach everyone
+    ///   (255), and PGN PS byte must be `0`
     /// - PF ≥ 240 → broadcast (PDU2): `destination` must not be provided
     /// - R/DP/PF/PS bits are copied from the provided PGN
     ///
@@ -128,7 +128,7 @@ impl CanIdBuilder {
         match self.destination {
             None => {
                 if pf_from_pgn < 240 {
-                    return Err(CanIdBuildError::InvalidForBroadcast);
+                    return Err(CanIdBuildError::MissingDestination);
                 }
                 let id = ((self.priority as u32) << 26)
                     | (r_from_pgn << 25)
@@ -140,12 +140,11 @@ impl CanIdBuilder {
             }
 
             Some(da) => {
-                // println!("self.pgn[pf] -> {:?}", ((self.pgn >> ))
                 if pf_from_pgn >= 240 {
-                    return Err(CanIdBuildError::InvalidForFocusedMessage { pgn: pf_from_pgn });
+                    return Err(CanIdBuildError::UnexpectedDestination);
                 }
                 if ps_from_pgn != 0 {
-                    return Err(CanIdBuildError::PsFocusMessageMustBeNull);
+                    return Err(CanIdBuildError::NonZeroPduSpecific);
                 }
                 let id = ((self.priority as u32) << 26)
                     | (r_from_pgn << 25)
