@@ -54,7 +54,7 @@ fn test_builder() {
 /// The priority must be capped to 3 bits to avoid touching the reserved field.
 fn test_priority_masks_extra_bits() {
     let can_id = CanId::builder(129029, 35)
-        .priority(0b1111_0000)
+        .with_priority(0b1111_0000)
         .build()
         .expect("CanId must build");
 

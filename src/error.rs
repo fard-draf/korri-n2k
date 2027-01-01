@@ -11,21 +11,17 @@ pub enum CanIdBuildError {
     #[error("Invalid data")]
     InvalidData,
 
-    /// The destination address violates protocol constraints.
-    #[error("Invalid destination")]
-    InvalidDestination,
+    /// An addressed PGN (PF < 240) needs a destination, 255 to reach everyone.
+    #[error("Addressed PGN without a destination")]
+    MissingDestination,
 
-    /// Attempt to build a broadcast message (PDU2) with PF < 240.
-    #[error("Invalid for broadcast message: PF is too low")]
-    InvalidForBroadcast,
+    /// A broadcast PGN (PF ≥ 240) cannot carry a destination.
+    #[error("Broadcast PGN with a destination")]
+    UnexpectedDestination,
 
-    /// Attempt to send an addressed message (PDU1) with PF ≥ 240.
-    #[error("Invalid for addressed message: PF is too high: {pgn}")]
-    InvalidForFocusedMessage { pgn: u8 },
-
-    /// In PDU1 the lower 8 bits of the PGN must remain zero.
-    #[error("PDU1 PGNs require PS = 0")]
-    PsFocusMessageMustBeNull,
+    /// The low byte of an addressed PGN must be zero: the destination takes its place.
+    #[error("Addressed PGN with a non-zero low byte")]
+    NonZeroPduSpecific,
 
     /// No payload available to build the frame.
     #[error("Payload is empty: unable to build")]
@@ -175,7 +171,8 @@ pub enum CodecError {
 #[derive(Debug, Error)]
 /// Errors encountered when sending a PGN (build + transmit).
 pub enum SendPgnError<E: core::fmt::Debug> {
-    /// PGN serialization failed.
+    /// PGN serialization failed. The cause is left out, its text would cost a firmware
+    /// kilobytes of flash: `PgnData::to_payload` returns it.
     #[error("Serialization failed")]
     Serialization,
 

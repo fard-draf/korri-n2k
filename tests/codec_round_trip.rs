@@ -245,9 +245,9 @@ fn can_id_round_trips_over_the_pgn_space() {
         let is_pdu1 = ((pgn >> 8) & 0xFF) < 240;
         for &src in &[0u8, 1, 128, 251, 254, 255] {
             for &priority in &[0u8, 3, 7] {
-                let mut builder = CanId::builder(pgn, src).priority(priority);
+                let mut builder = CanId::builder(pgn, src).with_priority(priority);
                 if is_pdu1 {
-                    builder = builder.destination(255);
+                    builder = builder.to_destination(255);
                 }
                 let Ok(id) = builder.build() else { continue };
                 samples += 1;

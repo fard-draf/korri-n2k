@@ -38,8 +38,9 @@ pub trait PgnSender: CanBus {
     ///
     /// * `pgn_data` – PGN data structure implementing [`PgnData`]
     /// * `pgn` – Parameter Group Number
-    /// * `source_address` – Source address (0-253)
-    /// * `destination` – Optional destination (None = broadcast)
+    /// * `source_address` – Source address (0-251)
+    /// * `destination` – `None` for a broadcast PGN (PF ≥ 240). An addressed PGN needs
+    ///   `Some`, with 255 to reach everyone
     /// * `timer` – Timer to enforce inter-frame delays
     ///
     /// # Errors

@@ -70,13 +70,47 @@ fn the_pdu1_pdu2_boundary_sits_at_pf_0xf0() {
     assert_eq!(addressed.0, (6 << 26) | 0xEF4205);
     assert!(matches!(
         CanId::builder(0xEF00, 5).build(),
-        Err(CanIdBuildError::InvalidForBroadcast)
+        Err(CanIdBuildError::MissingDestination)
     ));
     // PF 0xF0 is the first broadcast PGN: PS belongs to the PGN.
     let broadcast = CanId::builder(0xF001, 5).build().unwrap();
     assert_eq!(broadcast.0, (6 << 26) | 0xF00105);
     assert!(matches!(
         CanId::builder(0xF001, 5).to_destination(0x42).build(),
-        Err(CanIdBuildError::InvalidForFocusedMessage { .. })
+        Err(CanIdBuildError::UnexpectedDestination)
     ));
+}
+
+#[test]
+fn an_addressed_pgn_with_a_low_byte_is_refused() {
+    // PS carries the destination: 0xEA05 is not a PGN.
+    assert!(matches!(
+        CanId::builder(0xEA05, 5).to_destination(0x42).build(),
+        Err(CanIdBuildError::NonZeroPduSpecific)
+    ));
+}
+
+#[test]
+fn a_frame_is_for_its_destination_or_for_everyone() {
+    let to = |destination| {
+        CanId::builder(0xEA00, 5)
+            .to_destination(destination)
+            .build()
+            .unwrap()
+    };
+    assert!(to(0x42).is_for(0x42));
+    assert!(!to(0x42).is_for(0x43));
+    // Sent to the global address: everyone, a node without an address included.
+    assert!(to(255).is_for(0x42));
+    assert!(to(255).is_for(254));
+    // 254 is compared like any other address.
+    assert!(to(254).is_for(254));
+    assert!(!to(254).is_for(0x42));
+    // 255 is not "receive everything".
+    assert!(!to(0x42).is_for(255));
+    // A broadcast PGN has no destination.
+    assert!(CanId::builder(GNSS_POSITION, 5)
+        .build()
+        .unwrap()
+        .is_for(0x42));
 }

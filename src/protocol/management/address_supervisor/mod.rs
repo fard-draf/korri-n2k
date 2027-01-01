@@ -188,7 +188,8 @@ pub enum SupervisorCommand {
 
 #[derive(Debug)]
 pub enum AddressHandleError {
-    /// The PGN could not be written into the command buffer.
+    /// The PGN could not be written into the command buffer. `PgnData::to_payload`
+    /// returns the cause.
     Serialization,
     /// The runner is gone: nothing will ever execute this command.
     ///

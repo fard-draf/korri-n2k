@@ -12,6 +12,8 @@ upstream: renamed lookups, corrected layouts, new variants. The engine gains
 instead of rejected.
 
 ### Added
+- `CanId::is_for(address)`: whether a node holding that address is a recipient,
+  be it named, or reached by a global or a broadcast frame.
 - Nine PGNs in `full-pgns`, previously left out because the type of their
   repeating group had the name of another PGN's: 127504, 129816, 130067,
   130068, 130069, 130071, 130072, 130074 and 130581. That makes 324.
@@ -89,6 +91,10 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `CanIdBuildError` names what it reports, and carries no data.
+  `InvalidForBroadcast` becomes `MissingDestination`, `InvalidForFocusedMessage
+  { pgn }` `UnexpectedDestination` (its `pgn` held the PF byte), and
+  `PsFocusMessageMustBeNull` `NonZeroPduSpecific`.
 - **BREAKING**: `AddressManager` only exists with `embassy` or `tokio`. Without
   a runtime nothing could drive it: use `AddressClaimEngine`.
 - **BREAKING**: the type of a repeating group is named after its PGN struct:
@@ -443,6 +449,9 @@ instead of rejected.
   starts in the descriptor, by decoding, encoding and `for_each_field`.
 
 ### Removed
+- **BREAKING**: `CanIdBuilder::destination` and `priority`, duplicates of
+  `to_destination` and `with_priority`.
+- **BREAKING**: `CanIdBuildError::InvalidDestination`, which nothing returned.
 - **BREAKING**: `AddressManager::send_pgn`, `send_payload` and
   `claimed_address`, and `SendPgnError::NotClaimed`. They could never succeed:
   only the runner completes a claim, and it owns the manager. Use
