@@ -131,8 +131,8 @@ instead of rejected.
   without sending Cannot Claim. A held address is retained and defended at most
   once per 250 ms against same-NAME claims. Same-NAME Cannot Claim frames (SA 254)
   do not trigger either behavior.
-- **BREAKING**: `ClaimOutput` gains `event: Option<ClaimEvent>`; use `..` in
-  destructuring matches or handle the new field. `ClaimRelation::OwnClaim`
+- **BREAKING**: `ClaimOutput` gains `event: Option<ClaimEvent>`; destructuring
+  it now needs `..`. `ClaimRelation::OwnClaim`
   becomes `SameName` for bus traffic. Bare-metal drivers must feed known local
   echoes to `AddressClaimEngine::poll_local`, not `poll`; supervisor drivers
   must not return their own transmit echoes from `CanBus::recv`.
@@ -438,7 +438,7 @@ instead of rejected.
   set through the public fields, and returned an identifier for another PGN
   (`0x40000 | 129029` came out as 129029) or with the priority overflowing
   into the top bits. It now returns `CanIdBuildError::InvalidData`. The
-  `with_priority` and `priority` setters still mask to 3 bits.
+  `with_priority` setter still masks to 3 bits.
 - `PgnSender::send_pgn` sliced its 223-byte buffer with the length a codec
   reported, so a third-party `PgnData` returning more panicked. It now returns
   `SendPgnError::Serialization` before any frame goes out. The generated types
@@ -458,9 +458,10 @@ instead of rejected.
   `to_destination` and `with_priority`.
 - **BREAKING**: error variants nothing ever returned:
   `CanIdBuildError::InvalidDestination`, `SerializationError::BufferTooSmall`
-  and `RepeatitiveError`, `DeserializationError::NotImplemented`,
+  and `RepeatitiveError`, `DeserializationError::CodecError`, `NotImplemented`,
   `MissingIndirectLookupRef` and `DependencyFieldNotFound`, and
-  `ClaimFault::Extraction`.
+  `ClaimFault::Extraction`, with its conversion from `ExtractionError`.
+- **BREAKING**: `ExtractionError`, which no public function returned.
 - **BREAKING**: `AddressManager::send_pgn`, `send_payload` and
   `claimed_address`, and `SendPgnError::NotClaimed`. They could never succeed:
   only the runner completes a claim, and it owns the manager. Use
@@ -473,8 +474,7 @@ instead of rejected.
   Without a runtime, give each frame to both engines.
   The `network_discovering` module documentation has the complete loop and
   lists what a catalogue does not prove.
-- **BREAKING**: `ClaimError`, which only that function returned. `ClaimFault`
-  is unchanged.
+- **BREAKING**: `ClaimError`, which only that function returned.
 - **BREAKING**: the `AirmarFilter`, `FusionSiriusAlert` and `Seatalk1Att`
   lookup types, dropped by CANboat.
 - **BREAKING**: `Pgn126720MaretronSlaveResponse` and `Pgn130817NavicoUnknown`,

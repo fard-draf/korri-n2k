@@ -246,11 +246,14 @@ async fn an_addressed_pgn_without_a_destination_is_not_sent() {
             let mut request = Pgn59904::new();
             request.pgn = 126996;
             handle.send_pgn(&request, 59904, 6, None).await.unwrap();
+            request.pgn = 126998;
             handle.send_pgn(&request, 59904, 6, Some(255)).await.unwrap();
 
-            let sent = host_bus.recv().await.expect("the second request is sent");
+            // The payload tells which request went out: 126998 is 0x1F016.
+            let sent = next_frame(&mut host_bus).await;
             assert_eq!(sent.id.pgn(), 59904);
             assert_eq!(sent.id.destination(), Some(255));
+            assert_eq!(sent.data[..3], [0x16, 0xF0, 0x01]);
             sleep(Duration::from_millis(50)).await;
             assert!(host_bus.try_recv().is_none(), "only one request is sent");
         } => {}

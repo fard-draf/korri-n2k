@@ -60,7 +60,8 @@ pub trait PgnSender: CanBus {
     ///
     /// let mut pgn = Pgn127503::new();
     /// pgn.instance = 0;
-    /// pgn.number_of_lines = 1;
+    /// pgn.lines_count = 1;
+    /// pgn.lines[0].voltage = 230.0;
     ///
     /// // Send with automatic inter-frame delays
     /// can_bus.send_pgn(&pgn, 127503, my_address, None, &mut timer).await?;

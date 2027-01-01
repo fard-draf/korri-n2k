@@ -46,19 +46,6 @@ pub enum ClaimFault {
     RequestAddressClaimErr,
 }
 
-#[derive(Debug, Error)]
-/// Failures while extracting information from a raw CAN frame.
-#[non_exhaustive]
-pub enum ExtractionError {
-    /// The frame does not conform to the NMEA 2000 specification.
-    #[error("Invalid incoming N2K frame")]
-    InvalidIncomingFrame,
-
-    /// Payload length does not match the PGN descriptor.
-    #[error("Invalid data length for PGN")]
-    InvalidDataLen,
-}
-
 //================================================================================CODEC_ERROR
 #[derive(Debug, Error)]
 /// Issues encountered while serializing a PGN into a buffer.
@@ -127,10 +114,6 @@ pub enum DeserializationError {
         count: usize,
         max: usize,
     },
-
-    /// Error bubbled up from the generic codec engine.
-    #[error("Codec Error: {source}")]
-    CodecError { source: CodecError },
 
     /// Bit-level access on the buffer failed (out of bounds, misalignment…).
     #[error("BitReader error: {err}")]

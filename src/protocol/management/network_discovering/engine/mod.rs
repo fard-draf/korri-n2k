@@ -136,7 +136,7 @@ impl<'a> AddressRequester<'a> {
         device_count: &mut usize,
         frame: &CanFrame,
     ) -> Option<NameSeenAtTwoAddresses> {
-        let name = extract_name_from_claim(frame).ok()?;
+        let name = extract_name_from_claim(frame)?;
         let source = frame.id.source_address();
         let cannot_claim = source == address::NULL_ADDR_254;
         if !cannot_claim && !address::is_claimable(source) {
