@@ -701,7 +701,6 @@ fn test_round_trip_pgn_129540_repetitive_fields() {
     pgn.sid = 7;
     pgn.range_residual_mode = RangeResidualMode::RangeResidualsWereUsedToCalculateData;
 
-    pgn.sats_in_view = 3;
     pgn.prns_count = 3;
 
     let samples = [
@@ -754,7 +753,7 @@ fn test_round_trip_pgn_129540_repetitive_fields() {
 
     assert_eq!(decoded.sid, pgn.sid);
     assert_eq!(decoded.range_residual_mode, pgn.range_residual_mode);
-    assert_eq!(decoded.sats_in_view, pgn.prns_count as u8);
+    assert_eq!(decoded.field("SatsInView"), Some(PgnValue::U8(3)));
     assert_eq!(decoded.prns_count, pgn.prns_count);
 
     for idx in 0..pgn.prns_count {
@@ -1136,7 +1135,6 @@ fn test_bitlookup_edge_cases() {
 fn test_round_trip_pgn_127503_repetitive_fields() {
     let mut pgn = Pgn127503::new();
     pgn.instance = 1;
-    pgn.number_of_lines = 2;
     pgn.lines_count = 2;
 
     let lines = [
@@ -1184,7 +1182,7 @@ fn test_round_trip_pgn_127503_repetitive_fields() {
     .expect("deserialize");
 
     assert_eq!(decoded.instance, pgn.instance);
-    assert_eq!(decoded.number_of_lines, pgn.lines_count as u8);
+    assert_eq!(decoded.field("NumberOfLines"), Some(PgnValue::U8(2)));
     assert_eq!(decoded.lines_count, pgn.lines_count);
 
     for idx in 0..pgn.lines_count {

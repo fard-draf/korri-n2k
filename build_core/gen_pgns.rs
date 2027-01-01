@@ -291,20 +291,10 @@ fn generate_struct_definition(
     }
     writeln!(buffer, "pub struct {} {{", struct_name)?;
 
-    // Determine which fields must be excluded (those in the repeating group)
-    let excluded_range = if let Some(info) = repeating_info {
-        Some(info.start_field_index..(info.start_field_index + info.size))
-    } else {
-        None
-    };
-
     // Generate regular fields, excluding the repeating group
     for (idx, field) in pgn.fields.iter().enumerate() {
-        // Skip fields that belong to the repeating group
-        if let Some(ref range) = excluded_range {
-            if range.contains(&idx) {
-                continue;
-            }
+        if repeating_info.is_some_and(|info| info.replaces(idx)) {
+            continue;
         }
 
         let field_name = to_snake_case(&field.id, "field");
@@ -344,7 +334,7 @@ fn generate_struct_definition(
 
     // Add repeating fields (array + counter)
     if let Some(info) = repeating_info {
-        buffer.push_str(&generate_repetitive_fields(info)?);
+        buffer.push_str(&generate_repetitive_fields(pgn, info)?);
     }
 
     writeln!(buffer, "}}")?;
@@ -1155,7 +1145,6 @@ fn generate_trait_impl(
                 "\t\t\t\tif let {}(val) = value {{",
                 pgn_value_variant
             )?;
-            writeln!(buffer, "\t\t\t\t\tself.{} = val;", field_name_snake)?;
             writeln!(
                 buffer,
                 "\t\t\t\t\tself.{} = val as usize;",
@@ -1359,19 +1348,9 @@ fn generate_new_fn(
 
     writeln!(buffer, "\t\tSelf {{")?;
 
-    // Determine which fields must be excluded (those in the repeating group)
-    let excluded_range = if let Some(info) = repeating_info {
-        Some(info.start_field_index..(info.start_field_index + info.size))
-    } else {
-        None
-    };
-
     for (idx, field) in pgn.fields.iter().enumerate() {
-        // Skip fields that belong to the repeating group
-        if let Some(ref range) = excluded_range {
-            if range.contains(&idx) {
-                continue;
-            }
+        if repeating_info.is_some_and(|info| info.replaces(idx)) {
+            continue;
         }
         let field_name = to_snake_case(&field.id, "field");
         let field_kind = map_to_fieldkind(field);

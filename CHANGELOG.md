@@ -454,6 +454,11 @@ instead of rejected.
   starts in the descriptor, by decoding, encoding and `for_each_field`.
 
 ### Removed
+- **BREAKING**: the field holding the raw counter of a repeating group, such as
+  `number_of_lines` of 127503, `reference_stations` of 129029 and
+  `sats_in_view` of 129540. Encoding ignored it: setting it alone sent an empty
+  message. Set the `_count` field of the group instead (`lines_count`), up to
+  the capacity of its array. `field("NumberOfLines")` still reads the counter.
 - **BREAKING**: `CanIdBuilder::destination` and `priority`, duplicates of
   `to_destination` and `with_priority`.
 - **BREAKING**: error variants nothing ever returned:

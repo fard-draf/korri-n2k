@@ -147,7 +147,6 @@ fn visitor_repeating_groups_and_all_ones_counter() {
     pgn.time = 3600.0;
     pgn.latitude = 47.7223;
     pgn.longitude = -4.0022;
-    pgn.reference_stations = 2;
     pgn.reference_station_types_count = 2;
     pgn.reference_station_types[0].reference_station_id = 11;
     pgn.reference_station_types[0].age_of_dgnss_corrections = 1.5;
