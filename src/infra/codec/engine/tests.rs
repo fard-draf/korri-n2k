@@ -12,7 +12,7 @@ use crate::{
             IsoControl, ManufacturerCode, RangeResidualMode, SatelliteStatus, YesNo1bit,
         },
         messages::{
-            LineInfo, Pgn127503, Pgn129025, Pgn129029, Pgn129040, Pgn129044, Pgn129540,
+            Pgn127503, Pgn127503LineInfo, Pgn129025, Pgn129029, Pgn129040, Pgn129044, Pgn129540,
             Pgn130821NavicoAsciiData, Pgn59392, Pgn59904, Pgn60160, Pgn60928,
         },
     },
@@ -1140,7 +1140,7 @@ fn test_round_trip_pgn_127503_repetitive_fields() {
     pgn.lines_count = 2;
 
     let lines = [
-        LineInfo {
+        Pgn127503LineInfo {
             line: AcLine::Line1,
             acceptability: Acceptability::Good,
             reserved: 0,
@@ -1152,7 +1152,7 @@ fn test_round_trip_pgn_127503_repetitive_fields() {
             reactive_power: 250,
             power_factor: 0.95,
         },
-        LineInfo {
+        Pgn127503LineInfo {
             line: AcLine::Line2,
             acceptability: Acceptability::Good,
             reserved: 0,

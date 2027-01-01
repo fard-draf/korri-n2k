@@ -12,6 +12,9 @@ upstream: renamed lookups, corrected layouts, new variants. The engine gains
 instead of rejected.
 
 ### Added
+- Nine PGNs in `full-pgns`, previously left out because the type of their
+  repeating group had the name of another PGN's: 127504, 129816, 130067,
+  130068, 130069, 130071, 130072, 130074 and 130581. That makes 324.
 - `AddressRequester::poll_with_diagnostic` reports `NameSeenAtTwoAddresses`
   when a NAME still in the discovery catalogue is observed at another address.
   This is not proof of two devices. The existing `poll` keeps its signature
@@ -86,6 +89,11 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: the type of a repeating group is named after its PGN struct:
+  `LineInfo` becomes `Pgn127503LineInfo`, `PrnInfo` `Pgn129540PrnInfo` and
+  `ReferenceStationTypeInfo` `Pgn129029ReferenceStationTypeInfo`. Two PGNs
+  whose groups start with the same field no longer collide. Array and counter
+  fields keep their names.
 - **BREAKING**: on targets without atomic read-modify-write (riscv32imc,
   thumbv6m), a binary that builds messages to send needs a `critical-section`
   implementation, or linking fails on `_critical_section_1_0_acquire`.
@@ -217,7 +225,7 @@ instead of rejected.
   to 476: CANboat folded the duplicate entries `BepMarine2` and
   `HumminbirdMarineElectronics2` into them. Codes 116, 175, 200, 225, 250,
   311, 467 and 645 are no longer named and decode as `Unrecognized`.
-- **BREAKING**: in PGN 129540, `PrnInfo::reserved11` becomes
+- **BREAKING**: in PGN 129540, `reserved11` of the satellite type becomes
   `gnss_system: GnssSystem`. The four bits CANboat called reserved now name the
   constellation the satellite belongs to.
 - **BREAKING**: PGN 129039 and 129794 gain a trailing `sequence_id: u8`. 129039
@@ -458,9 +466,8 @@ instead of rejected.
   `set_lookup_bit_map` with the unused `lookup_bit_map` parameters it fed,
   `_FORBIDEN_PGN`, and a commented-out copy of `map_type`. The generated code is
   unchanged. The `reason` of eleven `unsupported` entries of
-  `pgn_manifest.full.json` was wrong: they compile alone (127233 since the
-  multi-line fix) and collide on the name of a repeating-group struct, e.g.
-  `WpIdInfo` for 130067, 130068 and 130074.
+  `pgn_manifest.full.json` was wrong. They compile alone (127233 since the
+  multi-line fix), and the nine still listed then are now supported.
 - CI runs `cargo test --features full-pgns` and checks the build with a minimal
   custom manifest (60928 only). Neither was built before.
 - CI/HIL: the CI commands live in a `justfile` (`just ci`) that `ci.yml` calls,

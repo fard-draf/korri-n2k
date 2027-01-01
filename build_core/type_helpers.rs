@@ -1,11 +1,21 @@
 //! Typing helpers used while generating PGN structures.
 use crate::build_core::{
-    domain::{Fields, LookupEnum, LookupIndirEnum},
+    domain::{Fields, LookupEnum, LookupIndirEnum, PgnInstructions},
     errors::BuildError,
     name_helpers::{to_pascal_case, PascalCaseMode},
 };
 use crate::core::{scaled_value_fits_f32, FieldKind};
 use std::collections::HashMap;
+
+/// Name of the struct generated for a PGN, or for one variant of a polymorphic PGN.
+pub(crate) fn pgn_struct_name(pgn: &PgnInstructions, is_poly: bool) -> String {
+    if is_poly {
+        let variant = to_pascal_case(&pgn.pgn_name, PascalCaseMode::Soft);
+        format!("Pgn{}{}", pgn.pgn_id, variant)
+    } else {
+        format!("Pgn{}", pgn.pgn_id)
+    }
+}
 
 /// Determine the `repr` integer type for an enumeration based on its max value.
 /// Unsigned type the engine yields for a field, derived from its width on the wire.
