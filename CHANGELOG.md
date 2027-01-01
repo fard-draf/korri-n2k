@@ -298,6 +298,12 @@ instead of rejected.
   it to get the default manifest.
 
 ### Fixed
+- A 64-bit field without data read as `Available`, CANboat publishing no sentinel
+  at this width: a receiver without a fix gave an altitude of 9.2e12 m (129029).
+  The latitude, longitude and altitude of 129029 and the ISO NAME fields now
+  have theirs. Only `availability` and `for_each_field` change: the typed field
+  still holds the number. Unsigned 64-bit numbers (126987, 126988, 130833) stay
+  `Available` whatever their value, for want of a reliable rule.
 - Build script errors print their message instead of the `Debug` form of an
   internal type.
 - The `quickstart` example decoded 51.92 m where it announced 5.2 m.

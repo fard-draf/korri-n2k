@@ -777,16 +777,31 @@ fn generate_impl_bloc_with_descriptor(
                 }
             }
         }
-        writeln!(buffer, "\t\t\t\tunknown_value: {:?},", field.unknown_value)?;
+        // CANboat publishes no sentinel for 64-bit fields, though its analyzer applies some.
+        // Unsigned numbers stay without: the format of an alert value may make all ones a value.
+        let (unknown, out_of_range, reserved) =
+            match (map_to_fieldkind(field), field.bits_length, is_signed) {
+                (FieldKind::Number, Some(64), Some(true)) => {
+                    (Some(i64::MAX), Some(i64::MAX - 1), Some(i64::MAX - 2))
+                }
+                // `u64::MAX` seen as an `i64`, the way `FieldDescriptor::availability` compares.
+                (FieldKind::IsoName, Some(64), _) => (Some(-1), None, None),
+                _ => (None, None, None),
+            };
+        writeln!(
+            buffer,
+            "\t\t\t\tunknown_value: {:?},",
+            field.unknown_value.or(unknown)
+        )?;
         writeln!(
             buffer,
             "\t\t\t\tout_of_range_value: {:?},",
-            field.out_of_range_value
+            field.out_of_range_value.or(out_of_range)
         )?;
         writeln!(
             buffer,
             "\t\t\t\treserved_value: {:?},",
-            field.reserved_value
+            field.reserved_value.or(reserved)
         )?;
         writeln!(buffer, "\t\t\t}},")?;
     }
@@ -1377,12 +1392,12 @@ fn generate_new_fn(
             }
 
             // All other public fields default to zero.
-            FieldKind::Lookup => {
+            (FieldKind::Lookup, None) => {
                 format!("{}::DEFAULT", field_type)
             }
 
             // INDIRECT_LOOKUP fields are stored as u8 values, initialized to zero.
-            FieldKind::IndirectLookup => "0".to_string(),
+            (FieldKind::IndirectLookup, None) => "0".to_string(),
 
             // Zero, or the smallest value of a field whose offset puts zero out of range.
             _ => match field_type.as_str() {

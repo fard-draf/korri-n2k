@@ -119,6 +119,9 @@ pub struct FieldDescriptor {
     /// 13. Physical quantity (e.g. "GEOGRAPHICAL_LATITUDE", "SPEED").
     pub physical_qtity: Option<&'static str>,
     /// Raw value meaning "data not available" (CANboat `UnknownValue`).
+    ///
+    /// CANboat publishes none of these three values for a 64-bit field. The generator supplies
+    /// them for signed numbers, and this one alone for an ISO NAME, as `-1`: `u64::MAX`.
     pub unknown_value: Option<i64>,
     /// Raw value meaning "out of range" (CANboat `OutOfRangeValue`).
     pub out_of_range_value: Option<i64>,
