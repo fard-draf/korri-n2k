@@ -73,10 +73,14 @@ instead of rejected.
     resolve a static `PgnDescriptor` at runtime, including multi-variant
     proprietary PGNs with the same discriminators and order as `from_payload`.
   - `Availability` (`Available`, `NotAvailable`, `OutOfRange`, `Reserved`),
-    `FieldDescriptor::availability(raw)` comparing against the exact per-field
+    `FieldDescriptor::availability(raw)` comparing against the per-field
     CANboat sentinels (`UnknownValue`, `OutOfRangeValue`, `ReservedValue`, plus
     `MMSI == 0`), and `infra::codec::engine::string_fix_trimmed` for fixed-width
-    ASCII fields.
+    ASCII fields. CANboat publishes no sentinel at 64 bits: the generator
+    supplies them for the latitude, longitude and altitude of 129029 and for ISO
+    NAMEs. Without it, a receiver without a fix reported an altitude of 9.2e12 m,
+    which the typed field still holds. Unsigned 64-bit numbers (126987, 126988,
+    130833) are always `Available`, for want of a reliable rule.
   - `infra::codec::engine::for_each_field` and `FieldReading`, visiting every
     non-reserved field of a payload (repeating groups and `MinLength` padding
     included) and exposing both the scaled `PgnValue` and the raw wire integer.
@@ -93,6 +97,13 @@ instead of rejected.
   223-byte buffer: the assembler is 1064 bytes at 4 and 2088 at 8.
 
 ### Changed
+- **BREAKING**: `new()` on a PGN variant sets the fields that select it, such as
+  the manufacturer code, so the bytes sent change. They held the default of
+  their type: the message encoded without error, and no receiver, this crate
+  included, could recognise it. 281 variants of 114 PGNs are concerned; 60416 and
+  130821 are in the default manifest. One limit remains: a `SimnetEvent` (130850)
+  reads as a `SimnetAlarm`. CANboat tells them apart only by a byte reserved in
+  the former, sent as ones and out of reach of the application.
 - **BREAKING**: `CanIdBuildError` names what it reports, and carries no data.
   `InvalidForBroadcast` becomes `MissingDestination`, `InvalidForFocusedMessage
   { pgn }` `UnexpectedDestination` (its `pgn` held the PF byte), and

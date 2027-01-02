@@ -5,11 +5,7 @@ use korri_n2k::infra::codec::traits::PgnData;
 use korri_n2k::protocol::lookups::*;
 use korri_n2k::protocol::messages::*;
 
-fn round_trip(mut p: Pgn126720FusionSetSetting) -> Pgn126720FusionSetSetting {
-    // `new()` does not set the Match fields that select the variant.
-    p.manufacturer_code = ManufacturerCode::from(419u16);
-    p.industry_code = IndustryCode::from(4u8);
-    p.proprietary_id = FusionMessageId::from(15u16);
+fn round_trip(p: Pgn126720FusionSetSetting) -> Pgn126720FusionSetSetting {
     let mut buf = [0u8; 64];
     let n = Pgn126720::FusionSetSetting(p).to_payload(&mut buf).unwrap();
     match Pgn126720::from_payload(&buf[..n]).unwrap() {

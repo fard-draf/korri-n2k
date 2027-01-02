@@ -142,8 +142,9 @@ type at compile time, and without ever transmitting on the bus:
   visits every non-reserved field in wire order (`no_std`, zero allocation),
   yielding its scaled `PgnValue`, raw wire integer, repeating-group index, and
   `Availability` (`Available`, `NotAvailable`, `OutOfRange`, `Reserved`) matched
-  directly against the per-field sentinels in `canboat.json` (`string_fix_trimmed`
-  handles fixed-length ASCII padding).
+  directly against the per-field sentinels in `canboat.json`, completed for
+  signed 64-bit numbers and ISO NAMEs, where it has none (`string_fix_trimmed` handles fixed-length
+  ASCII padding).
 - `protocol::lookups::lookup_name` and `lookup_name_indirect` return the
   original CANboat human-readable labels for the active manifest.
 

@@ -52,7 +52,7 @@ certification documents.
       atomic read-modify-write, with a critical section. It was the only
       `unsafe` of the crate, which now forbids it; `ClaimedAddress` only loads
       and stores atomically.
-- [ ] Make `new()` on a proprietary variant initialise its `Match` fields;
+- [x] Make `new()` on a proprietary variant initialise its `Match` fields;
       test expected wire bytes and dispatch back to the intended variant.
       Treat overlapping variant definitions as a separate limitation.
 - [ ] Reject generated `MinLength` layouts whose padded tail cannot safely
@@ -60,7 +60,8 @@ certification documents.
       rejecting every signed, string or floating-point tail indiscriminately.
 - [~] Document numeric precision and sentinel-preservation limits, especially
       for scaled 64-bit fields. Test expected wire values and availability,
-      not only symmetric encode/decode round trips.
+      not only symmetric encode/decode round trips. Signed 64-bit numbers and
+      ISO NAMEs now report absence; unsigned 64-bit numbers do not.
 
 ## 3. Define the supported profiles and complete their network services
 
